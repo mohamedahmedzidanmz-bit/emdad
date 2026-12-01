@@ -200,6 +200,7 @@
   window.addEventListener('online', resyncAll);
   window.addEventListener('pageshow', resyncAll);
   const db = {
+    async rpc(fn, args) { const { data, error } = await sb.rpc(fn, args); if (error) throw mapErr(error); return data; },
     collection(col) {
       return {
         doc(id) {
