@@ -1532,22 +1532,31 @@ function termsDays(terms){const m=String(terms||'').match(/\d+/);return m?+m[0]:
 // subtotal is always the raw sum of lines (qty*price); discount/tax are bill-level adjustments on top of
 // it, entered when the supplier's real invoice arrives (which may differ from the receipt). amount (the
 // stored, payable total that supplierDue/payments/status all key off) is always netBeforeTax+taxAmt.
+// line discount % (discPct) lowers that item's own price/cost; invoice-level discounts (% and/or fixed amount)
+// are a period gain (خصم مكتسب) and don't touch item cost; delivery is added to the supplier's payable and
+// loading (تعتيق, paid to workers) is recorded on the bill only — both are period expenses, not item cost.
+// Legacy bills stored one invoice discount as discountType/discountValue; those are still read.
 function billNet(b){
-  const subtotal=Math.round(sum(b.lines||[],l=>l.qty*l.price)*100)/100;
-  const dType=b.discountType||'none',dVal=Math.max(0,+b.discountValue||0);
-  let discountAmt=dType==='pct'?subtotal*Math.min(dVal,100)/100:dType==='amt'?Math.min(dVal,subtotal):0;
-  discountAmt=Math.round(discountAmt*100)/100;
-  const netBeforeTax=Math.round((subtotal-discountAmt)*100)/100;
+  const L=b.lines||[];
+  const subtotal=Math.round(sum(L,l=>l.qty*l.price)*100)/100;
+  const lineDiscAmt=Math.round(sum(L,l=>l.qty*l.price*Math.min(100,Math.max(0,+l.discPct||0))/100)*100)/100;
+  const afterLines=Math.round((subtotal-lineDiscAmt)*100)/100;
+  let pct=Math.max(0,Math.min(100,+b.billDiscPct||0)),fix=Math.max(0,+b.billDiscAmt||0);
+  if(b.billDiscPct==null&&b.billDiscAmt==null){const dv=Math.max(0,+b.discountValue||0);if(b.discountType==='pct')pct=Math.min(dv,100);else if(b.discountType==='amt')fix=dv}
+  const pctAmt=Math.round(afterLines*pct/100*100)/100,fixAmt=Math.round(Math.min(fix,afterLines-pctAmt)*100)/100;
+  const discountAmt=Math.round((pctAmt+fixAmt)*100)/100;
+  const netBeforeTax=Math.round((afterLines-discountAmt)*100)/100;
   const taxPct=Math.max(0,+b.taxPct||0),taxAmt=Math.round(netBeforeTax*taxPct/100*100)/100;
-  const amount=Math.round((netBeforeTax+taxAmt)*100)/100;
-  return{subtotal,discountAmt,netBeforeTax,taxPct,taxAmt,amount};
+  const delivery=Math.max(0,+b.deliveryFee||0),loading=Math.max(0,+b.loadingFee||0);
+  const amount=Math.round((netBeforeTax+taxAmt+delivery)*100)/100;
+  return{subtotal,lineDiscAmt,afterLines,pct,pctAmt,fix,fixAmt,discountAmt,netBeforeTax,taxPct,taxAmt,delivery,loading,amount};
 }
 // one bill per GRN: grows as each line on that receipt gets accepted in QA, matching the supplier's actual delivery note/invoice
 async function billForAcceptedInspection(x,acc){
   const billId='BILL-'+(x.grn||x.no),prev=byId('bills',billId);
   const lines=[...(prev&&prev.lines||[])];
-  const li=lines.findIndex(l=>l.insId===x.id);
-  const line={itemId:x.itemId,qty:acc,price:+x.price||0,insId:x.id};
+  const li=lines.findIndex(l=>l.insId===x.id);const li0=()=>li>=0?lines[li]:{};
+  const line=Object.assign({},li0(),{itemId:x.itemId,qty:acc,price:+x.price||0,insId:x.id});
   if(li>=0)lines[li]=line;else lines.push(line);
   const date=(prev&&prev.date)||x.date||today();
   const dueDate=(prev&&prev.dueDate)||addDays(date,termsDays((byId('suppliers',x.supplierId)||{}).terms));
@@ -1665,20 +1674,36 @@ function openBill(id){
   const hasAdj=!b.opening&&(b.lines||[]).length;
   const net=hasAdj?billNet(b):null;
   const canAdj=hasAdj&&canEditMod('bills');
-  openDrawer(`فاتورة ${b.no}`,`<div class="kv"><div><small>المورد</small><b>${esc(supName(b.supplierId))}</b></div><div><small>التاريخ</small><b>${b.date}</b></div><div><small>تاريخ الاستحقاق</small><b>${b.dueDate||'—'}</b></div><div><small>إذن الاستلام</small><b>${b.grn?code(b.grn):'—'}</b></div>${net?`<div><small>الإجمالي قبل الخصم</small><b>${money(net.subtotal)}</b></div>${net.discountAmt?`<div><small>الخصم</small><b>${b.discountType==='pct'?`${num(b.discountValue,2)}%`:''} ${money(net.discountAmt)}</b></div>`:''}${net.taxAmt?`<div><small>الضريبة (${num(net.taxPct,2)}%)</small><b>${money(net.taxAmt)}</b></div>`:''}`:''}<div><small>القيمة المستحقة</small><b>${money(b.amount)}</b></div><div><small>المسدد</small><b>${money(b.paid||0)}</b></div><div><small>المتبقي</small><b>${money(rem)}</b></div><div><small>الحالة</small><b>${chip(l,t)}</b></div></div>
-  <div class="panel">${tbl(['الصنف',['الكمية','num'],['سعر الوحدة','num'],['القيمة','num']],(b.lines||[]).map(x=>`<tr><td>${esc(itemName(x.itemId))}</td><td class="num">${num(x.qty,2)} ${esc(itemUnit(x.itemId))}</td><td class="num">${money(x.price)}</td><td class="num">${money(x.qty*x.price)}</td></tr>`),'—')}</div>
+  openDrawer(`فاتورة ${b.no}`,`<div class="kv"><div><small>المورد</small><b>${esc(supName(b.supplierId))}</b></div><div><small>التاريخ</small><b>${b.date}</b></div><div><small>تاريخ الاستحقاق</small><b>${b.dueDate||'—'}</b></div><div><small>إذن الاستلام</small><b>${b.grn?code(b.grn):'—'}</b></div>${net?`<div><small>إجمالي الأصناف</small><b>${money(net.subtotal)}</b></div>${net.lineDiscAmt?`<div><small>خصم على أصناف</small><b>${money(net.lineDiscAmt)}</b></div>`:''}${net.discountAmt?`<div><small>خصم على الفاتورة (مكتسب)</small><b>${net.pct?`${num(net.pct,2)}% `:''}${money(net.discountAmt)}</b></div>`:''}${net.taxAmt?`<div><small>الضريبة (${num(net.taxPct,2)}%)</small><b>${money(net.taxAmt)}</b></div>`:''}${net.delivery?`<div><small>توصيل (على المورد)</small><b>${money(net.delivery)}</b></div>`:''}${net.loading?`<div><small>تعتيق (للعمال)</small><b>${money(net.loading)}</b></div>`:''}`:''}<div><small>القيمة المستحقة</small><b>${money(b.amount)}</b></div><div><small>المسدد</small><b>${money(b.paid||0)}</b></div><div><small>المتبقي</small><b>${money(rem)}</b></div><div><small>الحالة</small><b>${chip(l,t)}</b></div></div>
+  <div class="panel">${tbl(['الصنف',['الكمية','num'],['سعر الوحدة','num'],['خصم %','num'],['القيمة بعد الخصم','num']],(b.lines||[]).map(x=>`<tr><td>${esc(itemName(x.itemId))}</td><td class="num">${num(x.qty,2)} ${esc(itemUnit(x.itemId))}</td><td class="num">${money(x.price)}</td><td class="num">${+x.discPct?num(x.discPct,2)+'%':'—'}</td><td class="num">${money(x.qty*x.price*(1-Math.min(100,+x.discPct||0)/100))}</td></tr>`),'—')}</div>
   ${histHtml(b)}
-  ${canAdj?`<h3 class="sec w">خصم وضريبة الفاتورة</h3><form id="billAdjForm" class="w"><div class="fg">
-    ${sel('نوع الخصم','discountType',[['none','من غير خصم'],['pct','نسبة %'],['amt','قيمة ثابتة']],b.discountType||'none')}
-    ${fld('قيمة الخصم','discountValue',{type:'number',value:b.discountValue||0,attrs:'step="any" min="0"'})}
+  ${canAdj?`<h3 class="sec w">خصومات ومصاريف الفاتورة</h3><form id="billAdjForm" class="w">
+    <div class="panel">${tbl(['الصنف',['القيمة','num'],['خصم % على الصنف','num']],(b.lines||[]).map((x,n)=>`<tr><td>${esc(itemName(x.itemId))}</td><td class="num">${money(x.qty*x.price)}</td><td class="num"><input name="ld_${n}" type="number" step="any" min="0" max="100" value="${+x.discPct||0}" style="width:90px"></td></tr>`),'—')}<p class="f"><small>خصم الصنف بيقلل تكلفة الصنف نفسه (متوسط التكلفة على الرصيد الحالي).</small></p></div>
+    <div class="fg">
+    ${fld('خصم % على إجمالي الفاتورة','billDiscPct',{type:'number',value:net?net.pct:0,attrs:'step="any" min="0" max="100"',hint:'خصم مكتسب على الفترة، مايغيرش تكلفة الأصناف'})}
+    ${fld('خصم مبلغ من إجمالي الفاتورة (ج.م)','billDiscAmt',{type:'number',value:net?net.fix:0,attrs:'step="any" min="0"',hint:'خصم مكتسب على الفترة، مايغيرش تكلفة الأصناف'})}
+    ${fld('مصروف توصيل (ج.م)','deliveryFee',{type:'number',value:b.deliveryFee||0,attrs:'step="any" min="0"',hint:'بيتضاف على حساب المورد · مصروف على الفترة'})}
+    ${fld('مصروف تعتيق (ج.م)','loadingFee',{type:'number',value:b.loadingFee||0,attrs:'step="any" min="0"',hint:'بياخده العمال، مش بيتضاف على حساب المورد · مصروف على الفترة'})}
     ${fld('نسبة الضريبة %','taxPct',{type:'number',value:b.taxPct||0,attrs:'step="any" min="0" max="100"',hint:'الضريبة المصرية المعتادة 14%، سيبها صفر لو الفاتورة من غير ضريبة'})}
-  </div><div class="actions"><span></span><button class="btn pri" type="submit">احفظ الخصم والضريبة</button></div></form>`:''}
+  </div><div class="actions"><span></span><button class="btn pri" type="submit">احفظ الخصومات والمصاريف</button></div></form>`:''}
   ${rem>0?`<div class="actions"><span></span><button class="btn pri" data-a="paySupplier" data-id="${b.supplierId}">سدّد للمورد</button></div>`:''}`,
   null,body=>{const f=body.querySelector('#billAdjForm');if(f)bindForm(f,async fd=>{
-    const discountType=fd.get('discountType'),discountValue=Math.max(0,+fd.get('discountValue')||0),taxPct=Math.max(0,Math.min(100,+fd.get('taxPct')||0));
-    const draft=Object.assign({},b,{discountType,discountValue,taxPct}),{amount}=billNet(draft);
-    await patch('bills',id,{discountType,discountValue,taxPct,amount},`تحديث الخصم/الضريبة: صافي ${money(amount)}`);
-    toast('اتحفظ الخصم والضريبة');openBill(id);
+    const n0=v=>Math.max(0,+v||0);
+    const billDiscPct=Math.min(100,n0(fd.get('billDiscPct'))),billDiscAmt=n0(fd.get('billDiscAmt')),deliveryFee=n0(fd.get('deliveryFee')),loadingFee=n0(fd.get('loadingFee')),taxPct=Math.min(100,n0(fd.get('taxPct')));
+    const lines=(b.lines||[]).map((x,n)=>Object.assign({},x,{discPct:Math.min(100,n0(fd.get('ld_'+n)))}));
+    // item cost follows the line discount: only the change since it was last applied is booked, onto current stock
+    const adj=[];
+    for(const x of lines){const want=Math.round(x.qty*x.price*x.discPct/100*100)/100,had=+x.discApplied||0,delta=Math.round((want-had)*100)/100;if(!delta)continue;
+      const it=byId('items',x.itemId);x.discApplied=want;if(!it)continue;const oh=+it.onHand||0;
+      if(oh<=0){x.discNote='الرصيد صفر وقت الخصم، التكلفة ماتعدلتش';continue}
+      const old=+it.cost||0,nw=Math.max(0,Math.round((oh*old-delta)/oh*10000)/10000);
+      adj.push({itemId:x.itemId,old,nw,onHand:oh,diff:Math.round((nw-old)*oh*100)/100});
+      await put('items',x.itemId,Object.assign({},strip(it),{cost:nw}),`خصم فاتورة ${b.no}: التكلفة من ${money(old)} لـ ${money(nw)}`)}
+    if(adj.length)await put('revals',genNo('RV'),{date:today(),ts:Date.now(),scopeLabel:`خصم أصناف · فاتورة ${b.no}`,pct:null,lines:adj,totalDiff:Math.round(sum(adj,r=>r.diff)*100)/100,createdBy:me.id||'',billId:id});
+    const upd={lines,billDiscPct,billDiscAmt,deliveryFee,loadingFee,taxPct,discountType:'none',discountValue:0};
+    const {amount}=billNet(Object.assign({},b,upd));upd.amount=amount;
+    await patch('bills',id,upd,`تحديث الخصومات والمصاريف: صافي ${money(amount)}`);
+    toast(adj.length?`اتحفظ · ${adj.length} صنف اتعدلت تكلفته`:'اتحفظت الخصومات والمصاريف');openBill(id);
   })});
 }
 function renderPayments(){
@@ -2327,6 +2352,8 @@ function renderReports(){
     <section class="panel"><h2>أداء الموردين في الفترة</h2>${tbl(['المورد',['حجم التعامل','num'],['قبول الجودة','num'],['المواعيد','num'],['مرتجعات','num']],D.sup.map(x=>`<tr><td>${esc(x.s.name)}</td><td class="num">${money(x.spend)}</td><td class="num">${pct(x.quality)}</td><td class="num">${pct(x.onTime)}</td><td class="num">${x.ret?money(x.ret):'—'}</td></tr>`),'مفيش تعاملات مع موردين في الفترة دي.')}</section>
     <section class="panel"><h2>صافي الصرف حسب الجهة <small>بعد المرتجع السليم</small></h2>${deptE.length?`<div class="bars">${deptE.map(([d,v])=>`<div class="bar"><span>${esc(d)}</span><div class="track"><i style="width:${Math.max(2,v/dmax*100)}%"></i></div><b>${money(v)}</b></div>`).join('')}</div>`:'<div class="empty">مفيش صرف في الفترة دي.</div>'}</section>
   </div>
+  ${(()=>{const R=periodRange(),bs=S.bills.filter(b=>!b.opening&&inR(b.date,R)).map(b=>[b,billNet(b)]).filter(([,n])=>n.lineDiscAmt||n.discountAmt||n.delivery||n.loading);const g={};bs.forEach(([b,n])=>{const k=b.supplierId;g[k]=g[k]||{ld:0,d:0,dl:0,lo:0};g[k].ld+=n.lineDiscAmt;g[k].d+=n.discountAmt;g[k].dl+=n.delivery;g[k].lo+=n.loading});const E=Object.entries(g);const T=k=>sum(E,([,v])=>v[k]);
+  return`<section class="panel"><h2>خصومات ومصاريف المشتريات <small>خصم الفاتورة مكتسب · التوصيل والتعتيق مصروف على الفترة</small></h2>${tbl(['المورد',['خصم على أصناف','num'],['خصم مكتسب','num'],['توصيل','num'],['تعتيق','num']],E.map(([k,v])=>`<tr><td>${esc(supName(k))}</td><td class="num">${money(v.ld)}</td><td class="num">${money(v.d)}</td><td class="num">${money(v.dl)}</td><td class="num">${money(v.lo)}</td></tr>`).concat(E.length?[`<tr><td><b>الإجمالي</b></td><td class="num"><b>${money(T('ld'))}</b></td><td class="num"><b>${money(T('d'))}</b></td><td class="num"><b>${money(T('dl'))}</b></td><td class="num"><b>${money(T('lo'))}</b></td></tr>`]:[]),'مفيش خصومات أو مصاريف على فواتير الفترة دي.')}</section>`})()}
   <section class="panel"><h2>التوفير من مقارنة العروض</h2>${tbl(['الطلب','الصنف','اترسى على',['سعر الترسية','num'],['متوسط باقي العروض','num'],['الكمية','num'],['التوفير','num']],D.sav.map(x=>`<tr><td>${code(x.r.no)}</td><td>${esc(itemName(x.r.itemId))}</td><td>${esc(supName(x.aw.supplierId))}<span class="sub">من ${x.n} عروض</span></td><td class="num">${money(cmpPrice(x.aw))}</td><td class="num">${money(x.avg)}</td><td class="num">${num(x.qty,2)}</td><td class="num" style="color:var(--${x.saving>=0?'ok':'bad'})">${money(x.saving)}</td></tr>`),'مفيش ترسيات على طلبات فيها أكتر من عرض في الفترة دي.')}<p class="f" style="padding:8px 16px"><small>الأسعار قبل الضريبة. التوفير = (متوسط العروض التانية − سعر الترسية) × الكمية.</small></p></section>
   <textarea id="copyFallback" class="paste" readonly hidden aria-label="ملخص التقرير"></textarea>`;
 }
