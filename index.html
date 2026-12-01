@@ -730,7 +730,7 @@ const GB={
   suppliers:{category:['الفئة',s=>SUP_CAT[s.category]],status:['الحالة',s=>(SUP_ST[s.status]||SUP_ST.approved)[0]],city:['المدينة',s=>s.city]},
   rfqs:{status:['الحالة',r=>(RFQ_ST[r.status]||RFQ_ST.open)[0]],item:['الصنف',r=>itemName(r.itemId)]},
   pos:{status:['الحالة',p=>PO_ST[poStatus(p)][0]],supplier:['المورد',p=>supName(p.supplierId)],month:['الشهر',p=>ym(p.date)]},
-  inv:{type:['النوع',i=>ITEM_T[i.type]],state:['حالة الرصيد',i=>stockState(i)[0]],location:['موقع التخزين',i=>i.location||'بدون موقع']},
+  inv:{type:['النوع',i=>ITEM_T[i.type]],state:['حالة الرصيد',i=>stockState(i)[0]],location:['المخزن',i=>whLabel(i.location)],category:['التصنيف',i=>i.category||'بدون تصنيف'],active:['حالة الصنف',i=>itemOff(i)?'موقوف':'نشط']},
   grn:{supplier:['المورد',g=>supName(g.supplierId)],month:['الشهر',g=>ym(g.date)]},
   issue:{dept:['الجهة',s=>s.dept],month:['الشهر',s=>ym(s.date)]},
   ship:{status:['المرحلة',s=>(SHIP_ST[s.status]||SHIP_ST.prep)[0]],carrier:['شركة الشحن',s=>s.carrier||'بدون'],city:['المدينة',s=>s.city]}
@@ -1103,7 +1103,9 @@ function itemOpts(){return[['','اختار صنف'],...[...S.items].sort((a,b)=>
 function itemByLabel(s){s=(s||'').trim();if(!s)return null;return S.items.find(i=>itemLabel(i)===s)||null}
 // whId lets the receipt/issue/return forms scope the item picker to one warehouse, so typing in a
 // factory with hundreds of items doesn't surface items that physically aren't there
-function itemsDatalist(whId){return`<datalist id="items-dl">${[...S.items].filter(i=>!whId||i.location===whId).sort((a,b)=>(a.sku||'').localeCompare(b.sku||'')).map(i=>`<option value="${esc(itemLabel(i))}">`).join('')}</datalist>`}
+function whLabel(loc){const raw=String(loc||'').trim(),L=raw.toUpperCase();if(!L)return'بدون موقع';const w=S.warehouses.find(w=>L===String(w.code).toUpperCase())||S.warehouses.find(w=>L.startsWith(String(w.code).toUpperCase()+'-'));if(!w)return raw;const rest=raw.slice(String(w.code).length).replace(/^-/,'');return w.name+(rest?' · '+rest:'')}
+const itemOff=i=>i&&i.active==='no';
+function itemsDatalist(whId){return`<datalist id="items-dl">${[...S.items].filter(i=>!itemOff(i)).filter(i=>!whId||i.location===whId).sort((a,b)=>(a.sku||'').localeCompare(b.sku||'')).map(i=>`<option value="${esc(itemLabel(i))}">`).join('')}</datalist>`}
 // items.location stores the warehouse's CODE (itemForm's own datalist suggests "WH01-A03-2"), not its id -
 // for the 5 existing warehouses they happen to be the same string, which hid this until now, but any new
 // warehouse made through "المخازن" gets a generated id different from its code, so matching on id would
@@ -1784,17 +1786,17 @@ function renderInv(){
     const mv=[...S.movements].filter(m=>match(itemName(m.itemId),m.ref,m.note,MV_T[m.type])).sort((a,b)=>(b.ts||0)-(a.ts||0)).slice(0,300);
     return head('المخزون','كل حركة دخول وخروج بمرجعها.',tools+searchBox('صنف أو مرجع')+`<button class="btn pri w" data-a="move">حركة جديدة</button>`)+`<section class="panel">${tbl(['التاريخ','الصنف','الحركة',['الكمية','num'],'المرجع','ملاحظة'],mv.map(m=>`<tr><td class="code">${m.date}</td><td>${esc(itemName(m.itemId))}</td><td>${MV_T[m.type]||m.type}</td><td class="num" style="color:var(--${m.qty<0?'bad':'ok'})">${m.qty>0?'+':''}${num(m.qty,2)} ${esc(itemUnit(m.itemId))}</td><td>${code(m.ref)}</td><td>${esc(m.note||'')}</td></tr>`),'مفيش حركات.')}</section>`;
   }
-  const list=S.items.filter(i=>ui.invType==='all'||(ui.invType==='low'?isLow(i):i.type===ui.invType)).filter(i=>match(i.sku,i.name,i.location,i.specs)).sort((a,b)=>(a.sku||'').localeCompare(b.sku||''));
+  const list=S.items.filter(i=>ui.invType==='all'||(ui.invType==='low'?isLow(i):i.type===ui.invType)).filter(i=>match(i.sku,i.name,i.location,whLabel(i.location),i.category,i.specs)).sort((a,b)=>(a.sku||'').localeCompare(b.sku||''));
   const hb=hideBalance();
   const specsLine=i=>i.specs?`<span class="sub" style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px">${esc(i.specs)}</span>`:'';
-  const row=i=>{const[l,t]=stockState(i);const cap=Math.max(1,(+i.reorder||0)*2);const w=Math.min(100,(+i.onHand||0)/cap*100);const qq=quarantine(i.id),oo=onOrder(i.id);return`<tr><td>${code(i.sku)}</td><td><b>${esc(i.name)}</b><span class="sub">${ITEM_T[i.type]||''} · ${esc(i.location||'بدون موقع')}</span>${specsLine(i)}</td><td class="num" style="min-width:120px">${hb?`<b>${BAL_HIDE}</b>`:`<b>${num(i.onHand,2)}</b> ${esc(i.unit||'')}<div class="meter"><i class="${t==='ok'?'':t}" style="width:${w}%"></i></div>`}</td><td class="num">${qq?num(qq,2):'—'}</td><td class="num">${oo?num(oo,2):'—'}</td><td class="num">${num(i.reorder)} / ${num(i.safety)}</td><td class="num">${money(i.cost)}</td><td class="num">${hb?BAL_HIDE:money(i.onHand*i.cost)}</td><td>${chip(l,t)}</td><td><span class="tags w"><button class="btn sm" data-a="issueNew" data-id="${i.id}">صرف</button><button class="btn sm" data-a="move" data-id="${i.id}">تسوية</button>${isLow(i)&&i.type!=='finished'?`<button class="btn sm" data-a="rfqFromItem" data-id="${i.id}">اطلب</button>`:''}<button class="btn sm" data-a="editItem" data-id="${i.id}">تعديل</button></span></td></tr>`};
+  const row=i=>{const[l,t]=stockState(i);const cap=Math.max(1,(+i.reorder||0)*2);const w=Math.min(100,(+i.onHand||0)/cap*100);const qq=quarantine(i.id),oo=onOrder(i.id);return`<tr><td>${code(i.sku)}</td><td><b>${esc(i.name)}</b>${itemOff(i)?' '+chip('موقوف','bad'):''}<span class="sub">${ITEM_T[i.type]||''} · ${esc(whLabel(i.location))}${i.category?' · '+esc(i.category):''}</span>${specsLine(i)}</td><td class="num" style="min-width:120px">${hb?`<b>${BAL_HIDE}</b>`:`<b>${num(i.onHand,2)}</b> ${esc(i.unit||'')}<div class="meter"><i class="${t==='ok'?'':t}" style="width:${w}%"></i></div>`}</td><td class="num">${qq?num(qq,2):'—'}</td><td class="num">${oo?num(oo,2):'—'}</td><td class="num">${num(i.reorder)} / ${num(i.safety)}</td><td class="num">${money(i.cost)}</td><td class="num">${hb?BAL_HIDE:money(i.onHand*i.cost)}</td><td>${chip(l,t)}</td><td><span class="tags w"><button class="btn sm" data-a="issueNew" data-id="${i.id}">صرف</button><button class="btn sm" data-a="move" data-id="${i.id}">تسوية</button>${isLow(i)&&i.type!=='finished'?`<button class="btn sm" data-a="rfqFromItem" data-id="${i.id}">اطلب</button>`:''}<button class="btn sm" data-a="editItem" data-id="${i.id}">تعديل</button></span></td></tr>`};
   const empty=S.items.length?'مفيش أصناف بالفلتر ده.':'<b>مفيش أصناف</b>عرّف الخامات والمكونات والمنتج التام.';
   return head('المنتجات والمخزون',hb?`${S.items.length} صنف · الأرصدة مخفية دلوقتي`:`${S.items.length} صنف · قيمة ${money(sum(S.items,i=>i.onHand*i.cost))}`,tools+searchBox('كود، اسم، أو موقع')+`<button class="btn w" data-a="xlImportItems">استيراد من Excel</button><button class="btn" data-a="xlTemplate" data-k="items">قالب Excel</button><button class="btn pri w" data-a="addItem">جديد</button>`)+
   `<div>${seg('invType',[['all','الكل'],['low','تحت حد الطلب'],...Object.entries(ITEM_T)])}</div>
   ${vmode()==='kanban'?kgrid(list,itemCard,empty):`<section class="panel">${gtbl(['الكود','الصنف',['الرصيد','num'],['تحت الفحص','num'],['في الطريق','num'],['حد الطلب / الأمان','num'],['التكلفة','num'],['القيمة','num'],'الحالة',''],list,row,empty,hb?()=>BAL_HIDE:a=>money(sum(a,i=>i.onHand*i.cost)))}</section>`}`;
 }
 function itemCard(i){const[l,t]=stockState(i);const cap=Math.max(1,(+i.reorder||0)*2),w=Math.min(100,(+i.onHand||0)/cap*100);const hb=hideBalance();
-  return`<article class="o-card hz" data-a="editItem" data-id="${i.id}" tabindex="0" role="button"><span class="o-tile" style="background:${hue(i.type)}">${svg(IC.inventory)}</span><div class="o-cbody"><div class="r"><b>${esc(i.name)}</b></div><span class="m"><span class="code">${esc(i.sku||'')}</span> · ${ITEM_T[i.type]||''}</span><div class="r">${hb?`<span><b>${BAL_HIDE}</b></span>`:`<span><b class="num">${num(i.onHand,2)}</b> ${esc(i.unit||'')}</span>`}${chip(l,t)}</div>${hb?'':`<div class="meter"><i class="${t==='ok'?'':t}" style="width:${w}%"></i></div>`}<span class="m">${money(i.cost)} للوحدة · ${esc(i.location||'بدون موقع')}</span>${i.specs?`<span class="m" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(i.specs)}</span>`:''}</div></article>`}
+  return`<article class="o-card hz" data-a="editItem" data-id="${i.id}" tabindex="0" role="button"><span class="o-tile" style="background:${hue(i.type)}">${svg(IC.inventory)}</span><div class="o-cbody"><div class="r"><b>${esc(i.name)}</b></div><span class="m"><span class="code">${esc(i.sku||'')}</span> · ${ITEM_T[i.type]||''}</span><div class="r">${hb?`<span><b>${BAL_HIDE}</b></span>`:`<span><b class="num">${num(i.onHand,2)}</b> ${esc(i.unit||'')}</span>`}${chip(l,t)}</div>${hb?'':`<div class="meter"><i class="${t==='ok'?'':t}" style="width:${w}%"></i></div>`}<span class="m">${money(i.cost)} للوحدة · ${esc(whLabel(i.location))}${i.category?' · '+esc(i.category):''}${itemOff(i)?' · موقوف':''}</span>${i.specs?`<span class="m" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(i.specs)}</span>`:''}</div></article>`}
 function itemForm(id){
   const i=id?byId('items',id):{type:'raw',unit:'كجم',onHand:0,reorder:0,safety:0,cost:0};
   const hb=hideBalance();
@@ -1806,6 +1808,8 @@ function itemForm(id){
     ${fld('اسم الصنف','name',{value:i.name,req:true,full:true})}
     ${area('مواصفات الصنف','specs',i.specs)}
     ${fld('موقع التخزين','location',{value:i.location,attrs:'list="whs" dir="auto"',hint:S.warehouses.length?'اختار المخزن، وزوّد الرف لو حابب: WH01-A03-2':'عرّف المخازن من شاشة «المخازن» عشان تختار منها هنا'})}
+    ${fld('التصنيف','category',{value:i.category||'',attrs:'list="cats" dir="auto"',hint:'عائلة الصنف تحت المخزن، زي مكسرات أو علب أو يونيفورم'})}
+    ${sel('حالة الصنف','active',[['yes','نشط'],['no','موقوف (مايظهرش في الأذون الجديدة)']],itemOff(i)?'no':'yes')}
     ${hb&&id?fld('الرصيد الحالي','onHand_hidden',{type:'text',value:BAL_HIDE,attrs:'disabled',hint:'الرصيد مخفي دلوقتي (إعدادات الجرد الأعمى)'}):fld(id?'الرصيد الحالي':'الرصيد الافتتاحي','onHand',{type:'number',value:i.onHand,attrs:`step="any" min="0"${id?' disabled':''}`,hint:id?'الرصيد بيتغير من الحركات بس':''})}
     ${fld('تكلفة الوحدة (ج.م)','cost',{type:'number',value:i.cost,attrs:'step="any" min="0"',hint:'بتتحدث تلقائي بمتوسط مرجح مع كل استلام'})}
     ${fld('حد إعادة الطلب','reorder',{type:'number',value:i.reorder,attrs:'step="any" min="0"'})}
@@ -1814,6 +1818,7 @@ function itemForm(id){
     ${fld('دورة الاستبدال (شهور)','cycleMonths',{type:'number',value:i.cycleMonths,attrs:'step="1" min="0"',hint:'لأصناف العهدة اللي بتتستهلك وتتجدد دوريًا زي اليونيفورم (كل كام شهر). سيبها فاضية لو الصنف مش بيتجدد دوريًا'})}
     ${sel('المورد المفضل','prefSupplier',[['','بدون'],...S.suppliers.map(s=>[s.id,s.name])],i.prefSupplier,{full:true})}
   </div><datalist id="units"><option value="كجم"><option value="طن"><option value="قطعة"><option value="متر"><option value="لتر"><option value="لفة"><option value="كرتونة"></datalist>
+  <datalist id="cats">${[...new Set(S.items.map(x=>String(x.category||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar')).map(c=>`<option value="${esc(c)}">`).join('')}</datalist>
   <datalist id="whs">${S.warehouses.filter(w=>w.active!=='no').sort((a,b)=>String(a.code).localeCompare(String(b.code))).map(w=>`<option value="${esc(w.code)}">${esc(w.name)}</option>`).join('')}</datalist>
   ${formActions(id?'احفظ':'أضف الصنف',id?`<button type="button" class="btn danger w" data-a="del" data-col="items" data-id="${id}">احذف</button>`:'')}</form>${id?histHtml(i):''}`,
   async fd=>{const d=Object.fromEntries(fd);['cost','reorder','safety','shelfLifeDays','cycleMonths'].forEach(k=>d[k]=+d[k]||0);d.grp=grp2(d.grp);d.sku=String(d.sku||'').trim().toUpperCase();if(codeTaken('items','sku',d.sku,id)){toast(`الكود ${d.sku} مستخدم لصنف تاني`,'bad');return false}
@@ -1919,8 +1924,8 @@ const XL={
     cols:[['code','كود المورد','اختياري. لو سبته فاضي البرنامج هيدّيه كود حسب الفئة (SUP-R-001)'],['name','اسم المورد *','إجباري. لو الاسم أو الكود موجود قبل كده، بياناته هتتحدث بدل ما يتكرر'],['category','الفئة *',Object.values(SUP_CAT).join(' / ')],['status','الحالة',Object.values(SUP_ST).map(v=>v[0]).join(' / ')+' (لو فاضي: معتمد)'],['contact','مسؤول التواصل',''],['phone','التليفون',''],['email','الإيميل',''],['city','المدينة / البلد',''],['leadDays','مدة التوريد (يوم)','رقم'],['terms','شروط الدفع','مثلًا 30 يوم'],['notes','ملاحظات','']],
     example:['','الشركة المتحدة للصاج','خامات','معتمد','م. هشام','01000000001','','العاشر من رمضان',12,'30 يوم','']},
   items:{title:'الأصناف',one:'صنف',file:'قالب الأصناف.xlsx',
-    cols:[['sku','كود الصنف','اختياري. لو سبته فاضي هيتعمل من النوع والمجموعة (RM-01-0001)'],['name','اسم الصنف *','إجباري. لو الاسم أو الكود موجود قبل كده، بياناته هتتحدث'],['type','النوع *',Object.values(ITEM_T).join(' / ')],['grp','المجموعة','رقمين، مثلًا 01 صاج · 02 بلاستيك (لو فاضي: 01)'],['unit','الوحدة','كجم / طن / قطعة / متر / لتر / لفة / كرتونة'],['location','موقع التخزين','كود المخزن والرف، مثلًا WH01-A03-2'],['onHand','الرصيد الافتتاحي','رقم من الجرد الفعلي. بيتسجل للأصناف الجديدة بس'],['cost','تكلفة الوحدة (ج.م)','رقم'],['reorder','حد إعادة الطلب','رقم'],['safety','مخزون الأمان','رقم'],['prefSupplier','المورد المفضل','كود المورد أو اسمه زي ما هو متسجل']],
-    example:['','صاج مجلفن 0.8 مم','خامات','01','كجم','WH01-A01-1',1500,62,2500,1000,'SUP-R-001']}
+    cols:[['sku','كود الصنف','اختياري. لو سبته فاضي هيتعمل من النوع والمجموعة (RM-01-0001)'],['name','اسم الصنف *','إجباري. لو الاسم أو الكود موجود قبل كده، بياناته هتتحدث'],['type','النوع *',Object.values(ITEM_T).join(' / ')],['grp','المجموعة','رقمين، مثلًا 01 صاج · 02 بلاستيك (لو فاضي: 01)'],['unit','الوحدة','كجم / طن / قطعة / متر / لتر / لفة / كرتونة'],['location','موقع التخزين','كود المخزن والرف، مثلًا WH01-A03-2'],['category','التصنيف','عائلة الصنف تحت المخزن، مثلًا مكسرات أو علب'],['onHand','الرصيد الافتتاحي','رقم من الجرد الفعلي. بيتسجل للأصناف الجديدة بس'],['cost','تكلفة الوحدة (ج.م)','رقم'],['reorder','حد إعادة الطلب','رقم'],['safety','مخزون الأمان','رقم'],['prefSupplier','المورد المفضل','كود المورد أو اسمه زي ما هو متسجل']],
+    example:['','صاج مجلفن 0.8 مم','خامات','01','كجم','WH01-A01-1','صاج',1500,62,2500,1000,'SUP-R-001']}
 };
 const revMap=o=>{const r={};Object.entries(o).forEach(([k,v])=>{r[String(Array.isArray(v)?v[0]:v).trim()]=k;r[k]=k});return r};
 async function saveXlsx(X,wb,filename){
@@ -1966,7 +1971,7 @@ function buildImport(k,raw){
       if(cd&&seen.has(cd))row.errors.push('الكود متكرر في الملف');
       const ps=g('prefSupplier');let pref='';if(ps){const s=S.suppliers.find(s=>String(s.code||'').toUpperCase()===ps.toUpperCase()||s.name.trim()===ps);if(s)pref=s.id;else row.warn='المورد المفضل مش متسجل، هيتساب فاضي'}
       row.onHand=numv('onHand');
-      row.data={sku:cd,name,type,grp,unit:g('unit'),location:g('location').toUpperCase(),cost:numv('cost'),reorder:numv('reorder'),safety:numv('safety'),prefSupplier:pref};
+      row.data={sku:cd,name,type,grp,unit:g('unit'),location:g('location').toUpperCase(),...(g('category')?{category:g('category')}:{}),cost:numv('cost'),reorder:numv('reorder'),safety:numv('safety'),prefSupplier:pref};
       if(ex&&row.onHand)row.warn=(row.warn?row.warn+' · ':'')+'الصنف موجود: الرصيد مش هيتغير (استخدم تسوية جرد)';
     }
     const cd=k==='suppliers'?row.data.code:row.data.sku;if(cd){seen.add(cd);if(!row.errors.length)codes.push(cd)}
