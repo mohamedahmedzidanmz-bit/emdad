@@ -429,7 +429,7 @@ tr.grp:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 <script>
 document.documentElement.dir='rtl';document.documentElement.lang='ar';
 const $=s=>document.querySelector(s);
-const COLS=['suppliers','items','rfqs','pos','inspections','shipments','movements','settings','grns','issues','rreturns','ireturns','roles','requests','warehouses','depts','counts','sales','revals','devices','bills','payments','custody'];
+const COLS=['reorderRuns','suppliers','items','rfqs','pos','inspections','shipments','movements','settings','grns','issues','rreturns','ireturns','roles','requests','warehouses','depts','counts','sales','revals','devices','bills','payments','custody'];
 const DEFAULT_FORM_URL=(()=>{try{return new URL('quote-form.html',location.href).href}catch(e){return 'quote-form.html'}})();
 const S={};COLS.forEach(c=>S[c]=[]);
 const loaded=new Set();
@@ -724,7 +724,7 @@ function render(){
 }
 // views that offer a kanban mode, and the group-by options per list view
 const KB={suppliers:1,pos:1,inv:1,ship:1};
-const vmode=()=>KB[ui.view]&&!(ui.view==='inv'&&ui.invTab==='moves')?(ui.vm[ui.view]||'list'):'list';
+const vmode=()=>KB[ui.view]&&!(ui.view==='inv'&&ui.invTab!=='items')?(ui.vm[ui.view]||'list'):'list';
 const ym=d=>(d||'').slice(0,7)||'من غير تاريخ';
 const GB={
   suppliers:{category:['الفئة',s=>SUP_CAT[s.category]],status:['الحالة',s=>(SUP_ST[s.status]||SUP_ST.approved)[0]],city:['المدينة',s=>s.city]},
@@ -736,11 +736,11 @@ const GB={
   ship:{status:['المرحلة',s=>(SHIP_ST[s.status]||SHIP_ST.prep)[0]],carrier:['شركة الشحن',s=>s.carrier||'بدون'],city:['المدينة',s=>s.city]}
 };
 function gbSel(){
-  const g=GB[ui.view];if(!g||vmode()==='kanban'||(ui.view==='inv'&&ui.invTab==='moves'))return'';const cur=ui['gb_'+ui.view]||'';
+  const g=GB[ui.view];if(!g||vmode()==='kanban'||(ui.view==='inv'&&ui.invTab!=='items'))return'';const cur=ui['gb_'+ui.view]||'';
   return`<select class="o-gb" id="gb_${ui.view}" data-k="gb_${ui.view}" aria-label="تجميع حسب"><option value="">تجميع حسب…</option>${Object.entries(g).map(([k,[t]])=>`<option value="${k}"${k===cur?' selected':''}>تجميع: ${t}</option>`).join('')}</select>`;
 }
 function head(title,sub,tools){
-  const vs=vmode()!==undefined&&KB[ui.view]&&!(ui.view==='inv'&&ui.invTab==='moves')?`<div class="o-vsw" role="group" aria-label="طريقة العرض">${[['list','قائمة'],['kanban','كانبان']].map(([v,t])=>`<button data-a="vm" data-v="${v}" aria-pressed="${vmode()===v}" title="${t}" aria-label="${t}">${svg(IC[v])}</button>`).join('')}</div>`:'';
+  const vs=vmode()!==undefined&&KB[ui.view]&&!(ui.view==='inv'&&ui.invTab!=='items')?`<div class="o-vsw" role="group" aria-label="طريقة العرض">${[['list','قائمة'],['kanban','كانبان']].map(([v,t])=>`<button data-a="vm" data-v="${v}" aria-pressed="${vmode()===v}" title="${t}" aria-label="${t}">${svg(IC[v])}</button>`).join('')}</div>`:'';
   return`<div class="o-cp"><div class="o-cp-top"><h1 class="o-bc-cur">${title}</h1>${sub?`<p class="o-sub">${sub}</p>`:''}</div><div class="o-cp-bar"><div class="tools">${tools||''}${gbSel()}</div>${vs}</div></div>`;
 }
 // list with Odoo-style collapsible group rows (count + aggregate)
@@ -1090,11 +1090,17 @@ function settingsForm(){
     ${sel('إخفاء أرصدة المخزون عن غير المدراء','blindStock',[['no','لأ، كله شايف الأرصدة'],['yes','أيوه، اخفيها (فعّلها وقت الجرد)']],c.blindStock?'yes':'no',{full:true})}
     <p class="f full"><small>لما تفعّلها، أي حد مش من دوره الاعتماد (غير المدير/الإدارة) مش هيشوف أرقام الأرصدة في شاشة المخزون. فورمة إدخال الجرد نفسها دايمًا مخفي فيها رصيد النظام والفرق عن غير المدراء، سواء الخاصية دي مفعّلة أو لأ.</small></p>
     ${fld('تسجيل الخروج التلقائي بعد (دقيقة)','idleMinutes',{value:c.idleMinutes||10,type:'number',full:true,attrs:'min="1" step="1"',hint:'لو حد سايب البرنامج فاتح من غير ما يستخدمه، البرنامج هيسجّل خروجه تلقائي بعد المدة دي ويطلب الإيميل والباسورد تاني. اكتب 0 لو مش عايز الخاصية دي.'})}
+    <h3 class="sec">مراجعة حد الطلب الشهرية</h3>
+    ${fld('مخزون الأمان (أيام استهلاك)','roSafetyDays',{value:roParams().safety,type:'number',attrs:'min="0" step="1"'})}
+    ${fld('فترة الانتظار (أيام)','roLeadDays',{value:roParams().lead,type:'number',attrs:'min="0" step="1"'})}
+    ${fld('فترة حساب الاستهلاك (أيام)','roWindowDays',{value:roParams().win,type:'number',attrs:'min="7" step="1"'})}
+    ${fld('الصنف يبقى راكد بعد (يوم من غير صرف)','roStaleDays',{value:roParams().stale,type:'number',attrs:'min="14" step="1"'})}
+    <p class="f full"><small>حد الطلب = استهلاك (الأمان + الانتظار) يوم، والاستهلاك اليومي = صافي الصرف في فترة الحساب ÷ أيامها. الاقتراح بيتعمل تلقائي يوم 24 من كل شهر، ومايتطبقش غير لما تعتمده من «المخزون ← مراجعة حد الطلب».</small></p>
     <h3 class="sec">دور الشركاء</h3>
     ${fld('اسم الدور كما يظهر في البرنامج','partnerRoleLabel',{value:c.partnerRoleLabel||'شريك',full:true})}
     ${fld('نسبة العرض للشركاء (%)','partnerPercent',{value:c.partnerPercent||25,type:'number',full:true,attrs:'min="0" max="100" step="any"',hint:'كل كمية وقيمة في البرنامج بتتضرب في النسبة دي لما يشوفها حد بدور الشركاء — مش بيأثر على أي رقم حقيقي في البرنامج.'})}
   </div>${formActions('احفظ')}</form>`,
-  async fd=>{const d=Object.fromEntries(fd);d.approvalLimit=Math.max(0,+d.approvalLimit||0);d.formUrl=String(d.formUrl||'').trim();if(d.formUrl===DEFAULT_FORM_URL||localUrl(d.formUrl))d.formUrl='';d.blindStock=d.blindStock==='yes';d.idleMinutes=Math.max(0,+d.idleMinutes||0);d.partnerPercent=Math.max(0,Math.min(100,+d.partnerPercent||25));d.partnerRoleLabel=String(d.partnerRoleLabel||'').trim()||'شريك';await put('settings','main',Object.assign({},strip(c),d));toast('اتحفظت الإعدادات')});
+  async fd=>{const d=Object.fromEntries(fd);d.approvalLimit=Math.max(0,+d.approvalLimit||0);d.formUrl=String(d.formUrl||'').trim();if(d.formUrl===DEFAULT_FORM_URL||localUrl(d.formUrl))d.formUrl='';d.blindStock=d.blindStock==='yes';d.idleMinutes=Math.max(0,+d.idleMinutes||0);d.partnerPercent=Math.max(0,Math.min(100,+d.partnerPercent||25));d.partnerRoleLabel=String(d.partnerRoleLabel||'').trim()||'شريك';['roSafetyDays','roLeadDays','roWindowDays','roStaleDays'].forEach(k=>d[k]=Math.max(0,+d[k]||0));await put('settings','main',Object.assign({},strip(c),d));toast('اتحفظت الإعدادات')});
 }
 
 /* ---------- POs ---------- */
@@ -1804,9 +1810,57 @@ function inspectForm(id){
   });
 }
 
+/* ---------- monthly reorder-point review (اقتراح، مايتطبقش غير بالاعتماد) ---------- */
+function roParams(){const c=cfg();return{safety:c.roSafetyDays!=null?+c.roSafetyDays:10,lead:c.roLeadDays!=null?+c.roLeadDays:7,win:+c.roWindowDays||30,stale:+c.roStaleDays||60}}
+const RO_W=new Set(['كجم','كيلو','كيلو جرام','لتر','طن','متر','جم']);
+function roSuggest(){
+  const P=roParams(),now=Date.now(),D=864e5,tsOf=m=>m.ts||Date.parse(m.date)||0;
+  const real=S.movements.filter(m=>m.type!=='open');
+  const first=real.length?Math.min(...real.map(tsOf)):now,hist=(now-first)/D;
+  const days=Math.max(1,Math.min(P.win,Math.round(hist)));
+  const from=now-P.win*D,staleFrom=now-P.stale*D,use={},last={};
+  S.movements.forEach(m=>{if(m.type!=='issue'&&m.type!=='ireturn')return;const t=tsOf(m);if(t>=from)use[m.itemId]=(use[m.itemId]||0)-(+m.qty||0);if(m.type==='issue')last[m.itemId]=Math.max(last[m.itemId]||0,t)});
+  const enough=hist>=14,rows=[];
+  if(enough)S.items.filter(i=>!itemOff(i)&&!i.reorderLock).forEach(i=>{
+    const u=Math.max(0,use[i.id]||0),d=u/days,w=RO_W.has(String(i.unit||'').trim()),r=v=>w?Math.round(v*100)/100:Math.ceil(v-1e-9);
+    const stale=hist>=P.stale&&!((last[i.id]||0)>=staleFrom);
+    const ns=stale?0:r(d*P.safety),nr=stale?0:r(d*(P.safety+P.lead)),os=+i.safety||0,orr=+i.reorder||0;
+    if(Math.abs(ns-os)<1e-6&&Math.abs(nr-orr)<1e-6&&!stale)return;
+    rows.push({itemId:i.id,used:Math.round(u*1000)/1000,daily:Math.round(d*1000)/1000,os,or:orr,ns,nr,stale});
+  });
+  return{rows,days,enough,hist:Math.floor(hist),params:P};
+}
+function renderReorderReview(tools){
+  const runs=[...S.reorderRuns].sort((a,b)=>(b.ts||0)-(a.ts||0)),cur=runs.find(r=>r.status==='pending'),can=canEditMod('approve');
+  const P=roParams();
+  const intro=`<p class="o-sub" style="margin:8px 0">حد الطلب = استهلاك ${P.safety+P.lead} يوم (أمان ${P.safety} + انتظار ${P.lead}) · الاستهلاك من صافي صرف آخر ${P.win} يوم · راكد لو مفيش صرف ${P.stale} يوم · الاقتراح بيتعمل تلقائي يوم 24 من كل شهر. الأصناف المثبّتة والمعطّلة مش داخلة.</p>`;
+  const newBtn=can?`<button class="btn pri w" data-a="roNew">اعمل اقتراح دلوقتي</button>`:'';
+  let body;
+  if(!cur){body=`<section class="panel"><div class="empty"><b>مفيش اقتراح مستني اعتماد</b>${runs[0]?`آخر مراجعة: ${runs[0].date} · ${runs[0].status==='applied'?'اتعمدت':'اترفضت'}`:'لسه ماتعملش أي مراجعة'}</div></section>`}
+  else{
+    const rows=(cur.rows||[]).filter(x=>byId('items',x.itemId)).sort((a,b)=>(b.stale-a.stale)||Math.abs(b.nr-b.or)/(b.or||1)-Math.abs(a.nr-a.or)/(a.or||1));
+    const pct=x=>x.or?Math.round((x.nr-x.or)/x.or*100):null;
+    const tr=x=>{const it=byId('items',x.itemId),p=pct(x),u=esc(it.unit||'');return`<tr><td>${can?`<input type="checkbox" class="ro-pick" data-id="${x.itemId}" checked>`:''}</td><td>${code(it.sku)}</td><td><b>${esc(it.name)}</b><span class="sub">${esc(whLabel(it.location))}${it.category?' · '+esc(it.category):''}</span></td><td class="num">${num(x.used,2)} ${u}</td><td class="num">${num(x.daily,2)}</td><td class="num">${num(x.os,2)} ← <b>${num(x.ns,2)}</b></td><td class="num">${num(x.or,2)} ← <b>${num(x.nr,2)}</b></td><td>${x.stale?chip('راكد · اقتراح تعطيل','bad'):p==null?chip('جديد','info'):chip((p>0?'+':'')+p+'%',Math.abs(p)>=50?'warn':'mute')}</td></tr>`};
+    body=`<section class="panel"><h2>اقتراح ${esc(cur.date)} <small>${rows.length} صنف · على ${cur.days} يوم حركة${cur.auto?' · اتعمل تلقائي':''}</small></h2>
+      ${tbl(['','الكود','الصنف',['المنصرف','num'],['يومي','num'],['مخزون الأمان','num'],['حد الطلب','num'],'التغيير'],rows.map(tr),'مفيش تغييرات مقترحة')}
+      ${can?`<div class="actions"><button class="btn danger" data-a="roReject" data-id="${cur.id}">ارفض الاقتراح</button><span><button class="btn" data-a="roPickAll">علّم/شيل الكل</button> <button class="btn pri" data-a="roApply" data-id="${cur.id}">اعتمد المحدد</button></span></div><p class="f"><small>الأصناف الراكدة حدها هيبقى صفر لما تعتمدها، وتعطيلها بيفضل قرارك من زرار «تعطيل الصنف».</small></p>`:`<p class="f"><small>الاعتماد للمدير/الإدارة.</small></p>`}</section>`;
+  }
+  return head('المنتجات والمخزون','مراجعة حد الطلب الشهرية',tools+newBtn)+intro+body;
+}
+async function roApply(id){
+  const run=byId('reorderRuns',id);if(!run)return;
+  const pick=new Set([...document.querySelectorAll('.ro-pick:checked')].map(x=>x.dataset.id));
+  const rows=(run.rows||[]).filter(x=>pick.has(x.itemId));if(!rows.length){toast('محدّدتش أي صنف','bad');return}
+  for(const x of rows){const it=byId('items',x.itemId);if(!it)continue;await put('items',x.itemId,Object.assign({},strip(it),{safety:x.ns,reorder:x.nr}),`مراجعة حد الطلب ${run.date}: الأمان ${num(x.os,2)}←${num(x.ns,2)} · حد الطلب ${num(x.or,2)}←${num(x.nr,2)}`)}
+  await patch('reorderRuns',id,{status:'applied',applied:rows.map(x=>x.itemId),decidedAt:Date.now(),decidedBy:me.id||''},`اعتماد ${rows.length} صنف`);
+  toast(`اتعمد حد الطلب لـ ${rows.length} صنف`);
+}
+
 /* ---------- inventory ---------- */
 function renderInv(){
-  const tools=seg('invTab',[['items','الأصناف'],['moves','حركة المخزون']]);
+  const roP=S.reorderRuns.filter(r=>r.status==='pending').length;
+  const tools=seg('invTab',[['items','الأصناف'],['moves','حركة المخزون'],['ro',`مراجعة حد الطلب${roP?' ('+roP+')':''}`]]);
+  if(ui.invTab==='ro')return renderReorderReview(tools);
   if(ui.invTab==='moves'){
     const mv=[...S.movements].filter(m=>match(itemName(m.itemId),m.ref,m.note,MV_T[m.type])).sort((a,b)=>(b.ts||0)-(a.ts||0)).slice(0,300);
     return head('المخزون','كل حركة دخول وخروج بمرجعها.',tools+searchBox('صنف أو مرجع')+`<button class="btn pri w" data-a="move">حركة جديدة</button>`)+`<section class="panel">${tbl(['التاريخ','الصنف','الحركة',['الكمية','num'],'المرجع','ملاحظة'],mv.map(m=>`<tr><td class="code">${m.date}</td><td>${esc(itemName(m.itemId))}</td><td>${MV_T[m.type]||m.type}</td><td class="num" style="color:var(--${m.qty<0?'bad':'ok'})">${m.qty>0?'+':''}${num(m.qty,2)} ${esc(itemUnit(m.itemId))}</td><td>${code(m.ref)}</td><td>${esc(m.note||'')}</td></tr>`),'مفيش حركات.')}</section>`;
@@ -1851,6 +1905,7 @@ function itemForm(id){
     ${fld('تكلفة الوحدة (ج.م)','cost',{type:'number',value:i.cost,attrs:'step="any" min="0"',hint:'بتتحدث تلقائي بمتوسط مرجح مع كل استلام'})}
     ${fld('حد إعادة الطلب','reorder',{type:'number',value:i.reorder,attrs:'step="any" min="0"'})}
     ${fld('مخزون الأمان','safety',{type:'number',value:i.safety,attrs:'step="any" min="0"'})}
+    ${sel('تثبيت حد الطلب','reorderLock',[['no','لأ، يتراجع كل شهر'],['yes','أيوه، ثبّته (للأصناف الموسمية)']],i.reorderLock?'yes':'no',{hint:'المراجعة الشهرية لحد الطلب مش هتقترح تغيير للصنف المثبّت'})}
     ${fld('مدة الصلاحية (يوم)','shelfLifeDays',{type:'number',value:i.shelfLifeDays,attrs:'step="1" min="0"',hint:'للخامات القابلة للتلف بس، سيبها فاضية لو مش منطبقة'})}
     ${fld('دورة الاستبدال (شهور)','cycleMonths',{type:'number',value:i.cycleMonths,attrs:'step="1" min="0"',hint:'لأصناف العهدة اللي بتتستهلك وتتجدد دوريًا زي اليونيفورم (كل كام شهر). سيبها فاضية لو الصنف مش بيتجدد دوريًا'})}
     ${sel('المورد المفضل','prefSupplier',[['','بدون'],...S.suppliers.map(s=>[s.id,s.name])],i.prefSupplier,{full:true})}
@@ -1858,7 +1913,7 @@ function itemForm(id){
   <datalist id="cats">${[...new Set(S.items.map(x=>String(x.category||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar')).map(c=>`<option value="${esc(c)}">`).join('')}</datalist>
   <datalist id="whs">${S.warehouses.filter(w=>w.active!=='no').sort((a,b)=>String(a.code).localeCompare(String(b.code))).map(w=>`<option value="${esc(w.code)}">${esc(w.name)}</option>`).join('')}</datalist>
   ${formActions(id?'احفظ':'أضف الصنف',id?`<button type="button" class="btn w" data-a="toggleItem" data-id="${id}">${itemOff(i)?'تفعيل الصنف':'تعطيل الصنف'}</button><button type="button" class="btn danger w" data-a="del" data-col="items" data-id="${id}">احذف</button>`:'')}</form>${id?histHtml(i):''}`,
-  async fd=>{const d=Object.fromEntries(fd);['cost','reorder','safety','shelfLifeDays','cycleMonths'].forEach(k=>d[k]=+d[k]||0);d.grp=grp2(d.grp);d.sku=String(d.sku||'').trim().toUpperCase();if(codeTaken('items','sku',d.sku,id)){toast(`الكود ${d.sku} مستخدم لصنف تاني`,'bad');return false}
+  async fd=>{const d=Object.fromEntries(fd);['cost','reorder','safety','shelfLifeDays','cycleMonths'].forEach(k=>d[k]=+d[k]||0);d.reorderLock=d.reorderLock==='yes';d.grp=grp2(d.grp);d.sku=String(d.sku||'').trim().toUpperCase();if(codeTaken('items','sku',d.sku,id)){toast(`الكود ${d.sku} مستخدم لصنف تاني`,'bad');return false}
     if(id){await put('items',id,Object.assign({},strip(i),d,{onHand:i.onHand}))}
     else{const nid=genNo('IT');d.onHand=+d.onHand||0;await put('items',nid,d);if(d.onHand)await put('movements',genNo('MV'),{itemId:nid,qty:d.onHand,type:'open',ref:'',note:'رصيد افتتاحي',date:today(),ts:Date.now()})}
     toast(id?'اتحفظ الصنف':'اتضاف الصنف')},
@@ -2618,6 +2673,12 @@ const ACT={
   })),
   openReval:d=>openReval(d.id),
   exportRevalXlsx:(d,b)=>run(async()=>{b.disabled=true;try{await exportRevalXlsx()}finally{b.disabled=false}}),
+  roNew:(d,b)=>run(async()=>{const r=roSuggest();if(!r.enough){toast(`محتاج 14 يوم حركة على الأقل في إمداد (دلوقتي ${r.hist} يوم)`,'bad');return}
+    for(const x of S.reorderRuns.filter(x=>x.status==='pending'))await patch('reorderRuns',x.id,{status:'superseded'},'اتبدّل باقتراح أحدث');
+    await put('reorderRuns',genNo('RR'),{date:today(),ts:Date.now(),status:'pending',days:r.days,params:r.params,rows:r.rows,auto:false});toast(`اتعمل اقتراح: ${r.rows.length} صنف`)}),
+  roPickAll:()=>{const a=[...document.querySelectorAll('.ro-pick')];const on=a.some(x=>!x.checked);a.forEach(x=>x.checked=on)},
+  roApply:(d,b)=>arm(b,()=>run(async()=>{b.disabled=true;try{await roApply(d.id)}finally{b.disabled=false}})),
+  roReject:(d,b)=>arm(b,()=>run(async()=>{await patch('reorderRuns',d.id,{status:'rejected',decidedAt:Date.now(),decidedBy:me.id||''},'رفض الاقتراح');toast('اترفض الاقتراح')})),
   invClear:()=>{ui.invWh='';ui.invCat='';ui.invSt='';ui.invOff='';schedule()},
   toggleItem:d=>run(async()=>{const it=byId('items',d.id);if(!it)return;const off=itemOff(it);await patch('items',d.id,{active:off?'yes':'no'},off?'تفعيل الصنف':'تعطيل الصنف');toast(off?'اتفعّل الصنف':'اتعطّل الصنف، مش هيظهر في الأذون الجديدة');itemForm(d.id)}),
   openBill:d=>openBill(d.id),
