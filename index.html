@@ -279,6 +279,7 @@ main.home{padding:0}
 .o-cp-bar .tools{flex:1;display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0}
 .o-cp-bar .tools .btn.pri{order:-2}
 .o-cp-bar .search{flex:1 1 240px;max-width:520px;width:auto;padding-inline-start:34px;background:var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%238A919C' d='M10 3a7 7 0 0 1 5.6 11.2l5 5-1.4 1.4-5-5A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z'/%3E%3C/svg%3E") no-repeat right 10px center/16px}
+.o-ms{position:relative;display:inline-block}.o-ms>summary{list-style:none;cursor:pointer;display:inline-flex;gap:4px;align-items:center;min-height:38px}.o-ms>summary::-webkit-details-marker{display:none}.o-ms>summary::after{content:'▾';margin-inline-start:6px;opacity:.6}.o-ms>div{position:absolute;z-index:30;inset-inline-start:0;top:calc(100% + 4px);background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:6px;min-width:220px;max-height:320px;overflow:auto;box-shadow:0 8px 24px rgba(0,0,0,.12)}.o-ms label{display:flex;align-items:center;gap:8px;padding:8px 6px;min-height:40px;border-radius:6px;cursor:pointer;white-space:nowrap}.o-ms label:hover{background:var(--bg,rgba(0,0,0,.04))}.o-ms input[type=checkbox]{width:20px;height:20px}
 .o-gb{border:1px solid var(--line);background:var(--surface);border-radius:var(--r);padding:6px 10px;color:var(--ink)}
 .o-vsw{display:inline-flex;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;margin-inline-start:auto}
 .o-vsw button{all:unset;cursor:pointer;width:36px;height:32px;display:grid;place-items:center;color:var(--muted)}
@@ -1898,19 +1899,26 @@ function renderInv(){
     return head('المخزون','كل حركة دخول وخروج بمرجعها.',tools+searchBox('صنف أو مرجع')+`<button class="btn pri w" data-a="move">حركة جديدة</button>`)+`<section class="panel">${tbl(['التاريخ','الصنف','الحركة',['الكمية','num'],'المرجع','ملاحظة'],mv.map(m=>`<tr><td class="code">${m.date}</td><td>${esc(itemName(m.itemId))}</td><td>${MV_T[m.type]||m.type}</td><td class="num" style="color:var(--${m.qty<0?'bad':'ok'})">${m.qty>0?'+':''}${num(m.qty,2)} ${esc(itemUnit(m.itemId))}</td><td>${code(m.ref)}</td><td>${esc(m.note||'')}</td></tr>`),'مفيش حركات.')}</section>`;
   }
   // filter bar: warehouse + category (scoped to the chosen warehouse) + stock state, all combinable; disabled items hidden unless asked
-  const fWh=ui.invWh||'',fCat=ui.invCat||'',fSt=ui.invSt||'',fOff=ui.invOff==='1';
-  const inWh=i=>!fWh||String(i.location||'').toUpperCase()===fWh.toUpperCase()||String(i.location||'').toUpperCase().startsWith(fWh.toUpperCase()+'-');
+  // filter bar: multi-choice warehouse / category (scoped to the chosen warehouses) / stock state, all combinable; disabled hidden unless asked
+  const arr=v=>Array.isArray(v)?v:(v?[v]:[]);
+  const fWh=arr(ui.invWh),fSt=arr(ui.invSt),fOff=ui.invOff==='1';
+  const whOf=i=>{const L=String(i.location||'').toUpperCase();const w=S.warehouses.find(w=>L===String(w.code).toUpperCase()||L.startsWith(String(w.code).toUpperCase()+'-'));return w?w.code:''};
+  const inWh=i=>!fWh.length||fWh.includes(whOf(i));
   const ST={reorder:['وصل حد الطلب',i=>(+i.reorder||0)>0&&(+i.onHand||0)<=(+i.reorder||0)],safety:['تحت مخزون الأمان',i=>(+i.safety||0)>0&&(+i.onHand||0)<=(+i.safety||0)],out:['نفد',i=>(+i.onHand||0)<=0],ok:['كافي',i=>stockState(i)[1]==='ok']};
   const catPool=S.items.filter(i=>(fOff||!itemOff(i))&&inWh(i));
   const cats=[...new Set(catPool.map(i=>String(i.category||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'));
-  const catOk=fCat&&(fCat==='__none'||cats.includes(fCat))?fCat:'';
+  const fCat=arr(ui.invCat).filter(c=>c==='__none'||cats.includes(c));
+  const whs=S.warehouses.filter(w=>w.active!=='no').sort((a,b)=>String(a.code).localeCompare(String(b.code)));
+  const ms=(key,label,opts,sel)=>{const names=opts.filter(([v])=>sel.includes(v)).map(([,t])=>t);const sum_=names.length?(names.length<=2?names.join('، '):`${names.length} مختارين`):'الكل';
+    return`<details class="o-ms" data-ms-box="${key}"${ui.msOpen===key?' open':''}><summary class="o-gb">${label}: <b>${esc(sum_)}</b></summary><div>${opts.length?opts.map(([v,t])=>`<label><input type="checkbox" data-ms="${key}" value="${esc(v)}"${sel.includes(v)?' checked':''}> ${esc(t)}</label>`).join(''):'<span class="sub">مفيش اختيارات</span>'}${sel.length?`<button type="button" class="btn sm" data-a="msClear" data-k="${key}">شيل الاختيار</button>`:''}</div></details>`};
   const fbar=`<div class="tools" style="margin:8px 0;flex-wrap:wrap;gap:8px">
-    <select class="o-gb" data-k="invWh" aria-label="المخزن"><option value="">كل المخازن</option>${S.warehouses.filter(w=>w.active!=='no').sort((a,b)=>String(a.code).localeCompare(String(b.code))).map(w=>`<option value="${esc(w.code)}"${w.code===fWh?' selected':''}>${esc(w.name)}</option>`).join('')}</select>
-    <select class="o-gb" data-k="invCat" aria-label="التصنيف"><option value="">كل التصنيفات</option>${cats.map(c=>`<option value="${esc(c)}"${c===catOk?' selected':''}>${esc(c)}</option>`).join('')}<option value="__none"${catOk==='__none'?' selected':''}>بدون تصنيف</option></select>
-    <select class="o-gb" data-k="invSt" aria-label="حالة الرصيد"><option value="">كل الأرصدة</option>${Object.entries(ST).map(([k,[t]])=>`<option value="${k}"${k===fSt?' selected':''}>${t}</option>`).join('')}</select>
-    <label style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" data-k="invOff"${fOff?' checked':''}> إظهار المعطّل</label>
-    ${fWh||catOk||fSt||fOff?`<button class="btn sm" data-a="invClear">مسح الفلاتر</button>`:''}</div>`;
-  const list=S.items.filter(i=>ui.invType==='all'||(ui.invType==='low'?isLow(i):i.type===ui.invType)).filter(i=>(fOff||!itemOff(i))&&inWh(i)&&(!catOk||(catOk==='__none'?!String(i.category||'').trim():String(i.category||'').trim()===catOk))&&(!fSt||(ST[fSt]&&ST[fSt][1](i)))).filter(i=>match(i.sku,i.name,i.location,whLabel(i.location),i.category,i.specs)).sort((a,b)=>(a.sku||'').localeCompare(b.sku||''));
+    ${ms('invWh','المخزن',whs.map(w=>[w.code,w.name]),fWh)}
+    ${ms('invCat','التصنيف',[...cats.map(c=>[c,c]),['__none','بدون تصنيف']],fCat)}
+    ${ms('invSt','حالة الرصيد',Object.entries(ST).map(([k,[t]])=>[k,t]),fSt)}
+    <label style="display:inline-flex;align-items:center;gap:6px"><input type="checkbox" data-k="invOff"${fOff?' checked':''} style="width:20px;height:20px"> إظهار المعطّل</label>
+    ${fWh.length||fCat.length||fSt.length||fOff?`<button class="btn sm" data-a="invClear">مسح الفلاتر</button>`:''}</div>`;
+  const catHit=i=>{if(!fCat.length)return true;const c=String(i.category||'').trim();return c?fCat.includes(c):fCat.includes('__none')};
+  const list=S.items.filter(i=>ui.invType==='all'||(ui.invType==='low'?isLow(i):i.type===ui.invType)).filter(i=>(fOff||!itemOff(i))&&inWh(i)&&catHit(i)&&(!fSt.length||fSt.some(k=>ST[k]&&ST[k][1](i)))).filter(i=>match(i.sku,i.name,i.location,whLabel(i.location),i.category,i.specs)).sort((a,b)=>(a.sku||'').localeCompare(b.sku||''));
   const hb=hideBalance();
   const specsLine=i=>i.specs?`<span class="sub" style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px">${esc(i.specs)}</span>`:'';
   const row=i=>{const[l,t]=stockState(i);const cap=Math.max(1,(+i.reorder||0)*2);const w=Math.min(100,(+i.onHand||0)/cap*100);const qq=quarantine(i.id),oo=onOrder(i.id);return`<tr><td>${code(i.sku)}</td><td><b>${esc(i.name)}</b>${itemOff(i)?' '+chip('معطّل','bad'):''}<span class="sub">${ITEM_T[i.type]||''}</span>${specsLine(i)}</td><td>${esc(whLabel(i.location))}</td><td>${i.category?chip(i.category,'info'):'<span class="sub">بدون تصنيف</span>'}</td><td class="num" style="min-width:120px">${hb?`<b>${BAL_HIDE}</b>`:`<b>${num(i.onHand,2)}</b> ${esc(i.unit||'')}<div class="meter"><i class="${t==='ok'?'':t}" style="width:${w}%"></i></div>`}</td><td class="num">${qq?num(qq,2):'—'}</td><td class="num">${oo?num(oo,2):'—'}</td><td class="num">${num(i.reorder)} / ${num(i.safety)}</td><td class="num">${money(i.cost)}</td><td class="num">${hb?BAL_HIDE:money(i.onHand*i.cost)}</td><td>${chip(l,t)}</td><td><span class="tags w"><button class="btn sm" data-a="issueNew" data-id="${i.id}">صرف</button><button class="btn sm" data-a="move" data-id="${i.id}">تسوية</button>${isLow(i)&&i.type!=='finished'?`<button class="btn sm" data-a="rfqFromItem" data-id="${i.id}">اطلب</button>`:''}<button class="btn sm" data-a="editItem" data-id="${i.id}">تعديل</button></span></td></tr>`};
@@ -2714,7 +2722,8 @@ const ACT={
   roPickAll:()=>{const a=[...document.querySelectorAll('.ro-pick')];const on=a.some(x=>!x.checked);const m=(ui.roPick=ui.roPick||{});a.forEach(x=>{x.checked=on;(m[x.dataset.run]=m[x.dataset.run]||{})[x.dataset.id]=on})},
   roApply:(d,b)=>arm(b,()=>run(async()=>{b.disabled=true;try{await roApply(d.id)}finally{b.disabled=false}})),
   roReject:(d,b)=>arm(b,()=>run(async()=>{await patch('reorderRuns',d.id,{status:'rejected',decidedAt:Date.now(),decidedBy:me.id||''},'رفض الاقتراح');toast('اترفض الاقتراح')})),
-  invClear:()=>{ui.invWh='';ui.invCat='';ui.invSt='';ui.invOff='';schedule()},
+  invClear:()=>{ui.invWh=[];ui.invCat=[];ui.invSt=[];ui.invOff='';ui.msOpen='';schedule()},
+  msClear:d=>{ui[d.k]=[];ui.msOpen='';schedule()},
   toggleItem:(d,b)=>arm(b,()=>run(async()=>{const it=byId('items',d.id);if(!it)return;const off=itemOff(it);if(!off&&(+it.onHand||0)>0){toast(`مينفعش يتعطل: عليه رصيد ${num(it.onHand,2)} ${it.unit||''}`,'bad');return}await patch('items',d.id,{active:off?'yes':'no'},off?'تفعيل الصنف':'تعطيل الصنف');toast(off?'اتفعّل الصنف':'اتعطّل الصنف، مش هيظهر في الأذون الجديدة');itemForm(d.id)})),
   openBill:d=>openBill(d.id),
   paySupplier:d=>paySupplierForm(d&&d.id),
@@ -2786,6 +2795,9 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b
     else{if(!canEditMod(m)){e.preventDefault();toast('الإجراء ده مش ضمن صلاحياتك','bad');return}drawerRO=false}}
   if(b.tagName==='A'&&b.getAttribute('href')==='#')e.preventDefault();a(b.dataset,b,e)});
 document.addEventListener('input',e=>{const k=e.target.dataset&&e.target.dataset.in;if(k==='q'){ui.q=e.target.value;schedule()}else if(k==='usearch')userSearch(e.target.value)});
+document.addEventListener('change',e=>{const t=e.target;if(t.dataset&&t.dataset.ms&&t.closest('#view')){const k=t.dataset.ms;let v=Array.isArray(ui[k])?[...ui[k]]:(ui[k]?[ui[k]]:[]);v=t.checked?[...new Set([...v,t.value])]:v.filter(x=>x!==t.value);ui[k]=v;ui.msOpen=k;render();return}});
+document.addEventListener('toggle',e=>{const d=e.target;if(d.classList&&d.classList.contains('o-ms')){if(d.open)ui.msOpen=d.dataset.msBox;else if(ui.msOpen===d.dataset.msBox)ui.msOpen=''}},true);
+document.addEventListener('click',e=>{if(!ui.msOpen||e.target.closest('.o-ms'))return;ui.msOpen='';document.querySelectorAll('details.o-ms[open]').forEach(d=>d.open=false)});
 document.addEventListener('change',e=>{const t=e.target;if(t.tagName==='SELECT'&&t.dataset.k&&t.closest('#view')){ui[t.dataset.k]=t.value;if(t.dataset.k==='invWh')ui.invCat='';render()}else if(t.type==='checkbox'&&t.dataset.k&&t.closest('#view')){ui[t.dataset.k]=t.checked?'1':'';render()}});
 document.addEventListener('focusin',e=>{if(e.target.id==='userSearch'&&!e.target.value)userSearch('')});
 document.addEventListener('change',e=>{const t=e.target;if(!t.dataset||!t.dataset.roleFor||!t.closest('#view'))return;const id=t.dataset.roleFor;if(!S.roles.some(r=>r.id===id))return;if(!canEditMod('admin')){toast('مش ضمن صلاحياتك','bad');return}run(async()=>{await patch('roles',id,{role:t.value},'تغيير الدور إلى '+effRole(t.value).t);toast('اتغيّر الدور')})});
