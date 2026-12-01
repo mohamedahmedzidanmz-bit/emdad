@@ -593,7 +593,8 @@ const aql=lot=>{lot=Math.max(1,Math.round(lot));const r=AQL.find(x=>lot<=x[0]);r
 
 function poStatus(p){if(p.status==='cancelled')return'cancelled';const L=p.lines||[];if(L.length&&L.every(l=>(+l.received||0)>=+l.qty))return'received';if(L.some(l=>(+l.received||0)>0))return'partial';return p.status||'draft'}
 const poValue=p=>sum(p.lines||[],l=>l.qty*l.price);
-const isLow=i=>(+i.onHand||0)<=(+i.reorder||0);
+// needs ordering = active item with a real reorder point whose stock + what's already on order is at or under it
+const isLow=i=>!itemOff(i)&&(+i.reorder||0)>0&&(+i.onHand||0)+(typeof onOrder==='function'?(+onOrder(i.id)||0):0)<=(+i.reorder||0);
 function stockState(i){const o=+i.onHand||0;if(o<=0)return['نفد','bad'];if(o<=(+i.safety||0))return['تحت مخزون الأمان','bad'];if(o<=(+i.reorder||0))return['وصل حد الطلب','warn'];return['كافي','ok']}
 const quarantine=id=>sum(S.inspections.filter(x=>x.status==='pending'&&x.itemId===id),x=>x.qty);
 const onOrder=id=>sum(S.pos.filter(p=>['sent','partial'].includes(poStatus(p))),p=>sum((p.lines||[]).filter(l=>l.itemId===id),l=>Math.max(0,l.qty-(l.received||0))));
