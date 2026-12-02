@@ -635,7 +635,10 @@ async function put(col,id,data,act){
     if(mode==='live')db.collection('audit').doc(genNo('AUD')).set({col,recId:id,t:now,u:me.id||'',a:actionTxt}).catch(e=>console.error('audit log failed',e));
   }
   localSet(col,id,clean);schedule();
-  if(mode==='live'){try{await db.collection(col).doc(id).set(clean)}catch(e){if(e&&e.code==='invalid_argument')toast('التعديل اترفض: مش من صلاحياتك على الصفحة دي.','bad');throw e}}
+  if(mode==='live'){try{await db.collection(col).doc(id).set(clean)}catch(e){
+    // the save never reached the server: undo the optimistic change, so the screen doesn't show a record that doesn't exist
+    if(prev)localSet(col,id,prev);else S[col]=S[col].filter(x=>x.id!==id);schedule();
+    if(e&&e.code==='invalid_argument')toast('التعديل اترفض: مش من صلاحياتك على الصفحة دي.','bad');throw e}}
 }
 async function patch(col,id,data,act){const cur=byId(col,id)||{};await put(col,id,Object.assign({},strip(cur),data),act)}
 async function remove(col,id){S[col]=S[col].filter(x=>x.id!==id);schedule();if(mode==='live')await db.collection(col).doc(id).delete()}
@@ -1293,15 +1296,23 @@ function openGrn(id){
 const issueRemain=s=>sum(s.lines||[],l=>Math.max(0,l.qty-(l.returned||0)));
 const ISSUE_K={branch:['فروع','فرع'],owner:['ملاك','ملاك'],ops:['إنتاجي وخدمي','إنتاج/خدمة']};
 const issueKindGrp=n=>{const k=deptKind(n);return k==='branch'?'branch':k==='owner'?'owner':'ops'};
+// branch transfer price: each delivery line snapshots the item's sale price at that moment (l.price), so a later
+// price change never rewrites old deliveries. Deliveries saved before this existed fall back to today's item price.
+const seeMargin=()=>canEditMod('approve');
+const linePrice=l=>l.price!=null?(+l.price||0):(+(byId('items',l.itemId)||{}).price||0);
+const isBranchIssue=s=>deptKind(s.dept)==='branch';
+const issueSale=s=>sum(s.lines||[],l=>l.qty*linePrice(l));
+const issueCost=s=>sum(s.lines||[],l=>l.qty*l.cost);
 function renderIssue(){
   const hb=hideBalance();
   const list=S.issues.filter(s=>ui.issueKind==='all'||issueKindGrp(s.dept)===ui.issueKind).filter(s=>match(s.no,s.dept,s.wo,s.by,...(s.lines||[]).map(l=>itemName(l.itemId)))).sort((a,b)=>(b.ts||0)-(a.ts||0));
   const mth=today().slice(0,7),thisM=S.issues.filter(s=>(s.date||'').startsWith(mth));
-  const row=s=>{const ret=sum(s.lines||[],l=>l.returned||0),g=issueKindGrp(s.dept);return`<tr class="click" data-a="openIssue" data-id="${s.id}"><td>${code(s.no)}</td><td class="code">${s.date}</td><td>${esc(s.dept)} ${g==='branch'?chip('فرع','info'):g==='owner'?chip('ملاك','mute'):''}</td><td>${s.wo?code(s.wo):'—'}</td><td>${linesSummary(s.lines)}</td><td class="num">${hb?BAL_HIDE:money(sum(s.lines||[],l=>l.qty*l.cost))}</td><td>${ret?chip(`مرتجع ${num(ret,2)}`,'info'):'—'}</td><td>${whoH(s.createdBy)}</td></tr>`};
+  const row=s=>{const ret=sum(s.lines||[],l=>l.returned||0),g=issueKindGrp(s.dept);return`<tr class="click" data-a="openIssue" data-id="${s.id}"><td>${code(s.no)}</td><td class="code">${s.date}</td><td>${esc(s.dept)} ${g==='branch'?chip('فرع','info'):g==='owner'?chip('ملاك','mute'):''}</td><td>${s.wo?code(s.wo):'—'}</td><td>${linesSummary(s.lines)}</td><td class="num">${hb?BAL_HIDE:money(sum(s.lines||[],l=>l.qty*l.cost))}</td><td class="num">${g!=='branch'?'—':hb?BAL_HIDE:money(issueSale(s))}</td><td>${ret?chip(`مرتجع ${num(ret,2)}`,'info'):'—'}</td><td>${whoH(s.createdBy)}</td></tr>`};
+  const brM=thisM.filter(isBranchIssue),brSale=sum(brM,issueSale),brCost=sum(brM,issueCost);
   const byDept={};thisM.forEach(s=>byDept[s.dept]=(byDept[s.dept]||0)+sum(s.lines||[],l=>l.qty*l.cost));
   return head('صرف بضاعة','أذون صرف من المخزن للإنتاج والخدمات، وتسليم للفروع ومسحوبات الملاك. كله بيخصم من المخزون بالتكلفة الحالية.',seg('issueKind',[['all','الكل'],['ops','إنتاج وخدمات'],['branch','تسليم للفروع'],['owner','مسحوبات الملاك']])+searchBox('رقم إذن، جهة، أمر تشغيل، صنف')+`<button class="btn w" data-a="issueBranch">تسليم لفرع</button><button class="btn pri w" data-a="issueNew">جديد</button>`)+
-  (hb?'':`<div class="kpis"><div class="kpi"><small>أذون صرف الشهر ده</small><b>${thisM.length}</b><span>${money(sum(thisM,s=>sum(s.lines||[],l=>l.qty*l.cost)))}</span></div>${Object.entries(byDept).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([d,v])=>`<div class="kpi"><small>${esc(d)}${issueKindGrp(d)==='branch'?' (فرع)':''}</small><b>${money(v)}</b><span>تكلفة منصرفة الشهر ده</span></div>`).join('')}</div>`)+
-  `<section class="panel">${gtbl(['رقم الإذن','التاريخ','الجهة','أمر التشغيل','الأصناف',['التكلفة','num'],'مرتجع','بواسطة'],list,row,S.issues.length?'مفيش نتايج للبحث ده.':'<b>مفيش أذون صرف لسه</b>اصرف خامات لأمر تشغيل من هنا أو من المخزون.',hb?()=>BAL_HIDE:undefined)}</section>`;
+  (hb?'':`<div class="kpis"><div class="kpi"><small>أذون صرف الشهر ده</small><b>${thisM.length}</b><span>${money(sum(thisM,s=>sum(s.lines||[],l=>l.qty*l.cost)))}</span></div>${Object.entries(byDept).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([d,v])=>`<div class="kpi"><small>${esc(d)}${issueKindGrp(d)==='branch'?' (فرع)':''}</small><b>${money(v)}</b><span>تكلفة منصرفة الشهر ده</span></div>`).join('')}${brM.length?`<div class="kpi"><small>تسليم الفروع الشهر ده (بسعر البيع)</small><b>${money(brSale)}</b><span>${seeMargin()?`الهامش ${money(brSale-brCost)}${brSale?` · ${num((brSale-brCost)/brSale*100,1)}%`:''}`:`${brM.length} إذن تسليم`}</span></div>`:''}</div>`)+
+  `<section class="panel">${gtbl(['رقم الإذن','التاريخ','الجهة','أمر التشغيل','الأصناف',['التكلفة','num'],['بسعر البيع','num'],'مرتجع','بواسطة'],list,row,S.issues.length?'مفيش نتايج للبحث ده.':'<b>مفيش أذون صرف لسه</b>اصرف خامات لأمر تشغيل من هنا أو من المخزون.',hb?()=>BAL_HIDE:undefined)}</section>`;
 }
 function issueForm(itemId,kind){
   if(!S.items.length){toast('أضف صنف الأول','bad');return}
@@ -1328,19 +1339,37 @@ function issueForm(itemId,kind){
     if(S.depts.length&&!deptRec){toast(`"${dept}" مش قسم أو فرع مسجل. اختاره من القايمة، أو سجّله الأول من شاشة «الأقسام والفروع»`,'bad');return false}
     if(!isBranch&&deptRec&&deptRec.kind==='branch'){toast(`"${dept}" فرع. الصرف للفروع من «تسليم لفرع»`,'bad');return false}
     if(isBranch&&deptRec&&deptRec.kind!=='branch'){toast(`"${dept}" مش فرع — ده ${(DEPT_K[deptRec.kind]||DEPT_K.prod)[0]}. اختار فرع من القايمة`,'bad');return false}
-    await put('issues',no,{no,date:fd.get('date'),dept,wo,by:fd.get('by'),notes:fd.get('notes'),lines:lines.map(l=>({itemId:l.itemId,qty:l.qty,cost:+(byId('items',l.itemId)||{}).cost||0,returned:0})),ts:Date.now()});
+    const toBranch=isBranch||(deptRec&&deptRec.kind==='branch');
+    await put('issues',no,{no,date:fd.get('date'),dept,wo,by:fd.get('by'),notes:fd.get('notes'),lines:lines.map(l=>{const it=byId('items',l.itemId)||{};return Object.assign({itemId:l.itemId,qty:l.qty,cost:+it.cost||0,returned:0},toBranch?{price:+it.price||0}:{})}),ts:Date.now()});
     for(const[iid,q]of Object.entries(need))await addMovement(iid,-q,'issue',no,[dept,wo].filter(Boolean).join(' · '),null,{key:no+'-'+iid,date:fd.get('date')||today()});
     toast(isBranch?`اتسلّم إذن ${no} للفرع`:`اتصرف إذن ${no}`);
   },body=>{
-    const av=body.querySelector('#avail small');const hb=hideBalance();const upd=()=>{const ids=[...body.querySelectorAll('[name=li_item]')].map(s=>s.value).filter(Boolean);av.textContent=ids.length?'المتاح: '+[...new Set(ids)].map(id=>{const i=byId('items',id);return hb?`${i.name} ${BAL_HIDE}`:`${i.name} ${num(i.onHand,2)} ${i.unit||''}`}).join(' · '):''};
+    const av=body.querySelector('#avail small');const hb=hideBalance();const upd=()=>{const ids=[...new Set([...body.querySelectorAll('[name=li_item]')].map(s=>s.value).filter(Boolean))];
+      av.textContent=ids.length?'المتاح: '+ids.map(id=>{const i=byId('items',id);return hb?`${i.name} ${BAL_HIDE}`:`${i.name} ${num(i.onHand,2)} ${i.unit||''}`}).join(' · ')+(isBranch?' ║ سعر البيع: '+ids.map(id=>{const i=byId('items',id);return +i.price?`${i.name} ${money(i.price)}`:`${i.name} ⚠ ملوش سعر بيع`}).join(' · '):''):''};
     body.addEventListener('change',upd);upd();
     wireWhFilter(body,body.querySelector('form').whId);
   });
 }
 function openIssue(id){
   const s=byId('issues',id);if(!s)return;const hb=hideBalance();
+  if(isBranchIssue(s)&&!hb)return openBranchIssue(s);
   openDrawer(`إذن صرف ${s.no}`,statusbar([['done','مصروف'],['ret','عليه مرتجع']],sum(s.lines||[],l=>l.returned||0)>0?'ret':'done',issueRemain(s)>0?`<button class="btn" data-a="iretNew" data-id="${s.id}">مرتجع من الإذن ده</button>`:'')+`<div class="kv"><div><small>الجهة</small><b>${esc(s.dept)}</b></div><div><small>التاريخ</small><b>${s.date}</b></div><div><small>أمر التشغيل</small><b>${s.wo?code(s.wo):'—'}</b></div><div><small>المستلم</small><b>${esc(s.by||'—')}</b></div>${hb?'':`<div><small>التكلفة</small><b>${money(sum(s.lines||[],l=>l.qty*l.cost))}</b></div>`}</div>
   <div class="panel">${tbl(hb?['الصنف',['المنصرف','num'],['المرتجع','num']]:['الصنف',['المنصرف','num'],['المرتجع','num'],['تكلفة الوحدة','num'],['القيمة','num']],(s.lines||[]).map(l=>hb?`<tr><td>${esc(itemName(l.itemId))}</td><td class="num">${num(l.qty,2)} ${esc(itemUnit(l.itemId))}</td><td class="num">${num(l.returned||0,2)}</td></tr>`:`<tr><td>${esc(itemName(l.itemId))}</td><td class="num">${num(l.qty,2)} ${esc(itemUnit(l.itemId))}</td><td class="num">${num(l.returned||0,2)}</td><td class="num">${money(l.cost)}</td><td class="num">${money(l.qty*l.cost)}</td></tr>`),'—')}</div>
+  ${s.notes?`<div class="note"><span>${esc(s.notes)}</span></div>`:''}
+  ${histHtml(s)}`);
+}
+
+// a delivery to a branch: shows cost and sale value side by side; the margin only to whoever can approve (admin/manager)
+function openBranchIssue(s){
+  const mg=seeMargin(),L=s.lines||[],cost=issueCost(s),sale=issueSale(s);
+  const legacy=L.some(l=>l.price==null),noPrice=L.filter(l=>!linePrice(l)).length;
+  const heads=['الصنف',['المسلّم','num'],['المرتجع','num'],['تكلفة الوحدة','num'],['سعر البيع','num'],['القيمة بسعر البيع','num'],...(mg?[['الهامش','num']]:[])];
+  const rows=L.map(l=>{const p=linePrice(l);return`<tr><td>${esc(itemName(l.itemId))}</td><td class="num">${num(l.qty,2)} ${esc(itemUnit(l.itemId))}</td><td class="num">${num(l.returned||0,2)}</td><td class="num">${money(l.cost)}</td><td class="num">${p?money(p):chip('ملوش سعر','warn')}</td><td class="num">${money(l.qty*p)}</td>${mg?`<td class="num" style="color:var(--${l.qty*(p-l.cost)<0?'bad':'ok'})">${p?money(l.qty*(p-l.cost)):'—'}</td>`:''}</tr>`});
+  openDrawer(`تسليم لفرع ${s.no}`,statusbar([['done','مسلّم'],['ret','عليه مرتجع']],sum(L,l=>l.returned||0)>0?'ret':'done',issueRemain(s)>0?`<button class="btn" data-a="iretNew" data-id="${s.id}">مرتجع من الإذن ده</button>`:'')+
+  `<div class="kv"><div><small>الفرع</small><b>${esc(s.dept)}</b></div><div><small>التاريخ</small><b>${s.date}</b></div><div><small>المستلم</small><b>${esc(s.by||'—')}</b></div><div><small>القيمة بالتكلفة</small><b>${money(cost)}</b></div><div><small>القيمة بسعر البيع</small><b>${money(sale)}</b></div>${mg?`<div><small>الهامش</small><b style="color:var(--${sale-cost<0?'bad':'ok'})">${money(sale-cost)}${sale?` · ${num((sale-cost)/sale*100,1)}%`:''}</b></div>`:''}</div>
+  ${legacy?'<div class="hint t-info">الإذن ده اتعمل قبل ما سعر البيع يتضاف، فبيتحسب بسعر البيع الحالي للصنف.</div>':''}
+  ${noPrice?`<div class="hint t-warn">${noPrice} صنف في الإذن ده ملوش سعر بيع، فقيمته بسعر البيع محسوبة صفر. حدّد السعر من بطاقة الصنف.</div>`:''}
+  <div class="panel">${tbl(heads,rows,'—')}</div>
   ${s.notes?`<div class="note"><span>${esc(s.notes)}</span></div>`:''}
   ${histHtml(s)}`);
 }
@@ -1371,7 +1400,7 @@ function ireturnForm(issueId){
   ${formActions('سجّل المرتجع')}</form>`,
   async fd=>{
     const sid=fd.get('issueId'),cond=fd.get('condition');let lines=[],issueNo='';
-    if(sid){const s=byId('issues',sid);issueNo=s.no;const L=clone(s.lines||[]);L.forEach((l,i)=>{const q=Math.min(Math.max(0,l.qty-(l.returned||0)),+fd.get('ir_'+i)||0);if(q<=0)return;l.returned=(l.returned||0)+q;lines.push({itemId:l.itemId,qty:q,cost:l.cost})});
+    if(sid){const s=byId('issues',sid);issueNo=s.no;const L=clone(s.lines||[]);L.forEach((l,i)=>{const q=Math.min(Math.max(0,l.qty-(l.returned||0)),+fd.get('ir_'+i)||0);if(q<=0)return;l.returned=(l.returned||0)+q;lines.push(Object.assign({itemId:l.itemId,qty:q,cost:l.cost},l.price!=null?{price:l.price}:{}))});
       if(!lines.length){toast('اكتب كمية مرتجعة لصنف واحد على الأقل','bad');return false}await patch('issues',sid,{lines:L},'مرتجع صرف')}
     else{lines=readLines(fd,true).map(l=>({itemId:l.itemId,qty:l.qty,cost:+(byId('items',l.itemId)||{}).cost||0}));if(!lines.length){toast(noLinesMsg(fd),'bad');return false}}
     const no=formNo('IRT');
@@ -1956,6 +1985,7 @@ function itemForm(id){
     ${fld('التصنيف','category',{value:i.category||'',attrs:'list="cats" dir="auto"',hint:'عائلة الصنف تحت المخزن، زي مكسرات أو علب أو يونيفورم'})}
     ${hb&&id?fld('الرصيد الحالي','onHand_hidden',{type:'text',value:BAL_HIDE,attrs:'disabled',hint:'الرصيد مخفي دلوقتي (إعدادات الجرد الأعمى)'}):fld(id?'الرصيد الحالي':'الرصيد الافتتاحي','onHand',{type:'number',value:i.onHand,attrs:`step="any" min="0"${id?' disabled':''}`,hint:id?'الرصيد بيتغير من الحركات بس':''})}
     ${fld('تكلفة الوحدة (ج.م)','cost',{type:'number',value:i.cost,attrs:'step="any" min="0"',hint:'بتتحدث تلقائي بمتوسط مرجح مع كل استلام'})}
+    ${fld('سعر البيع للفروع (ج.م)','price',{type:'number',value:i.price,attrs:'step="any" min="0"',hint:'السعر اللي بيتسلّم بيه للفروع، لنفس وحدة الصنف ومن غير ضريبة. انت اللي بتحدده، ومش بيتغير غير لما تغيّره'})}
     ${fld('حد إعادة الطلب','reorder',{type:'number',value:i.reorder,attrs:'step="any" min="0"'})}
     ${fld('مخزون الأمان','safety',{type:'number',value:i.safety,attrs:'step="any" min="0"'})}
     ${sel('تثبيت حد الطلب','reorderLock',[['no','لأ، يتراجع كل شهر'],['yes','أيوه، ثبّته (للأصناف الموسمية)']],i.reorderLock?'yes':'no',{hint:'المراجعة الشهرية لحد الطلب مش هتقترح تغيير للصنف المثبّت'})}
@@ -1966,7 +1996,7 @@ function itemForm(id){
   <datalist id="cats">${[...new Set(S.items.map(x=>String(x.category||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar')).map(c=>`<option value="${esc(c)}">`).join('')}</datalist>
   <datalist id="whs">${S.warehouses.filter(w=>w.active!=='no').sort((a,b)=>String(a.code).localeCompare(String(b.code))).map(w=>`<option value="${esc(w.code)}">${esc(w.name)}</option>`).join('')}</datalist>
   ${formActions(id?'احفظ':'أضف الصنف',id?`<button type="button" class="btn w" data-a="toggleItem" data-id="${id}">${itemOff(i)?'تفعيل الصنف':'تعطيل الصنف'}</button><button type="button" class="btn danger w" data-a="del" data-col="items" data-id="${id}">احذف</button>`:'')}</form>${id?histHtml(i):''}`,
-  async fd=>{const d=Object.fromEntries(fd);['cost','reorder','safety','shelfLifeDays','cycleMonths'].forEach(k=>d[k]=+d[k]||0);d.reorderLock=d.reorderLock==='yes';d.grp=grp2(d.grp);d.sku=String(d.sku||'').trim().toUpperCase();if(codeTaken('items','sku',d.sku,id)){toast(`الكود ${d.sku} مستخدم لصنف تاني`,'bad');return false}
+  async fd=>{const d=Object.fromEntries(fd);['cost','price','reorder','safety','shelfLifeDays','cycleMonths'].forEach(k=>d[k]=+d[k]||0);d.reorderLock=d.reorderLock==='yes';d.grp=grp2(d.grp);d.sku=String(d.sku||'').trim().toUpperCase();if(codeTaken('items','sku',d.sku,id)){toast(`الكود ${d.sku} مستخدم لصنف تاني`,'bad');return false}
     if(id){const fresh=byId('items',id)||i;if(Math.abs((+d.cost||0)-(+i.cost||0))<1e-9)d.cost=fresh.cost;await put('items',id,Object.assign({},strip(fresh),d,{onHand:fresh.onHand}))}
     else{const nid=genNo('IT');d.onHand=+d.onHand||0;await put('items',nid,d);if(d.onHand)await put('movements',genNo('MV'),{itemId:nid,qty:d.onHand,type:'open',ref:'',note:'رصيد افتتاحي',date:today(),ts:Date.now()})}
     toast(id?'اتحفظ الصنف':'اتضاف الصنف')},
@@ -2038,16 +2068,17 @@ function deptForm(id){
 }
 
 /* ---------- branch sales (reconciled against تسليم للفروع) ---------- */
-const deliveredToBranch=(name,m)=>sum(S.issues.filter(s=>s.dept===name&&ym(s.date)===m),s=>sum(s.lines||[],l=>l.qty*l.cost));
+// net of what the branch sent back (l.returned); by:'sale' values at the snapshotted branch price, by:'cost' at cost
+const deliveredToBranch=(name,m,by='sale')=>sum(S.issues.filter(s=>s.dept===name&&ym(s.date)===m),s=>sum(s.lines||[],l=>Math.max(0,l.qty-(l.returned||0))*(by==='cost'?(+l.cost||0):linePrice(l))));
 function renderSales(){
   const branches=S.depts.filter(d=>d.kind==='branch'&&d.active!=='no').sort((a,b)=>String(a.code).localeCompare(String(b.code)));
-  const mth=ui.salesMonth||today().slice(0,7);
+  const mth=ui.salesMonth||today().slice(0,7),mg=seeMargin();
   const months=[...new Set([today().slice(0,7),mth,...S.sales.map(s=>s.month)])].sort().reverse().slice(0,12);
-  const row=d=>{const s=byId('sales',`${d.id}_${mth}`);const dl=deliveredToBranch(d.name,mth);const amt=s?+s.amount||0:0;const diff=amt-dl;
-    return`<tr class="click" data-a="editSale" data-branch="${d.id}" data-month="${mth}"><td><b>${esc(d.name)}</b></td><td class="num">${money(dl)}</td><td class="num">${s?money(amt):'—'}</td><td class="num" style="color:var(--${diff<0?'bad':'ok'})">${s?money(diff):'—'}</td><td>${s?chip('متسجلة','ok'):chip('لسه','warn')}</td></tr>`};
-  return head('مبيعات الفروع','قارن بين قيمة اللي اتسلّم للفرع (بالتكلفة) واللي اتباع فعلاً، شهر بشهر. المبيعات بتتسجل يدوي بعد تحليل ملفات المبيعات الشهرية.',
+  const row=d=>{const s=byId('sales',`${d.id}_${mth}`);const dl=deliveredToBranch(d.name,mth),dc=deliveredToBranch(d.name,mth,'cost');const amt=s?+s.amount||0:0;const diff=amt-dl;
+    return`<tr class="click" data-a="editSale" data-branch="${d.id}" data-month="${mth}"><td><b>${esc(d.name)}</b></td><td class="num">${money(dl)}</td>${mg?`<td class="num">${money(dc)}</td><td class="num">${money(dl-dc)}</td>`:''}<td class="num">${s?money(amt):'—'}</td><td class="num" style="color:var(--${diff<0?'bad':'ok'})">${s?money(diff):'—'}</td><td>${s?chip('متسجلة','ok'):chip('لسه','warn')}</td></tr>`};
+  return head('مبيعات الفروع','قارن بين قيمة اللي اتسلّم للفرع بسعر البيع (بعد خصم المرتجع) واللي اتباع فعلاً، شهر بشهر. المبيعات بتتسجل يدوي بعد تحليل ملفات المبيعات الشهرية.',
     `<select class="search" style="width:auto" data-k="salesMonth" aria-label="الشهر">${months.map(m=>`<option value="${m}"${m===mth?' selected':''}>${m}</option>`).join('')}</select>`)+
-  (branches.length?`<section class="panel">${tbl(['الفرع',['تسليم الشهر (تكلفة)','num'],['مبيعات مسجلة','num'],['الفرق','num'],'الحالة'],branches.map(row),'')}</section>
+  (branches.length?`<section class="panel">${tbl(['الفرع',['تسليم الشهر (سعر البيع)','num'],...(mg?[['تسليم الشهر (تكلفة)','num'],['الهامش','num']]:[]),['مبيعات مسجلة','num'],['الفرق','num'],'الحالة'],branches.map(row),'')}</section>
   <p class="f" style="padding:8px 16px"><small>الفرق السالب يعني الفرع باع أقل مما استلمه (أو لسه ما سجّلش كل مبيعاته)؛ الموجب يعني باع أكتر مما سجّلناه كتسليم ليه (يستاهل مراجعة). دوس على أي صف عشان تسجّل أو تعدّل رقم المبيعات.</small></p>`:
   `<section class="panel"><div class="empty"><b>مفيش فروع متسجلة لسه</b>عرّف الفروع من شاشة «الأقسام والفروع» الأول (نوع: فروع).</div></section>`);
 }
@@ -2055,7 +2086,7 @@ function saleForm(branchId,month){
   const d=byId('depts',branchId);if(!d)return;
   const id=`${branchId}_${month}`,s=byId('sales',id);
   const dl=deliveredToBranch(d.name,month);
-  openDrawer(`مبيعات ${d.name} · ${month}`,smartRow([sb('inventory','تسليم الشهر (تكلفة)',money(dl))])+`<form class="main"><div class="fg">
+  openDrawer(`مبيعات ${d.name} · ${month}`,smartRow([sb('inventory','تسليم الشهر (سعر البيع)',money(dl))])+`<form class="main"><div class="fg">
     ${fld('قيمة المبيعات (ج.م)','amount',{type:'number',value:s?s.amount:'',attrs:'step="any" min="0"',req:true,hint:'إجمالي مبيعات الفرع للشهر ده، من تحليل ملف المبيعات الشهري'})}
     ${area('ملاحظات','notes',s?s.notes:'')}
   </div>${formActions(s?'احفظ التعديل':'سجّل المبيعات')}</form>${s?histHtml(s):''}`,
@@ -2069,8 +2100,8 @@ const XL={
     cols:[['code','كود المورد','اختياري. لو سبته فاضي البرنامج هيدّيه كود حسب الفئة (SUP-R-001)'],['name','اسم المورد *','إجباري. لو الاسم أو الكود موجود قبل كده، بياناته هتتحدث بدل ما يتكرر'],['category','الفئة *',Object.values(SUP_CAT).join(' / ')],['status','الحالة',Object.values(SUP_ST).map(v=>v[0]).join(' / ')+' (لو فاضي: معتمد)'],['contact','مسؤول التواصل',''],['phone','التليفون',''],['email','الإيميل',''],['city','المدينة / البلد',''],['leadDays','مدة التوريد (يوم)','رقم'],['terms','شروط الدفع','مثلًا 30 يوم'],['notes','ملاحظات','']],
     example:['','الشركة المتحدة للصاج','خامات','معتمد','م. هشام','01000000001','','العاشر من رمضان',12,'30 يوم','']},
   items:{title:'الأصناف',one:'صنف',file:'قالب الأصناف.xlsx',
-    cols:[['sku','كود الصنف','اختياري. لو سبته فاضي هيتعمل من النوع والمجموعة (RM-01-0001)'],['name','اسم الصنف *','إجباري. لو الاسم أو الكود موجود قبل كده، بياناته هتتحدث'],['type','النوع *',Object.values(ITEM_T).join(' / ')],['grp','المجموعة','رقمين، مثلًا 01 صاج · 02 بلاستيك (لو فاضي: 01)'],['unit','الوحدة','كجم / طن / قطعة / متر / لتر / لفة / كرتونة'],['location','موقع التخزين','كود المخزن والرف، مثلًا WH01-A03-2'],['category','التصنيف','عائلة الصنف تحت المخزن، مثلًا مكسرات أو علب'],['onHand','الرصيد الافتتاحي','رقم من الجرد الفعلي. بيتسجل للأصناف الجديدة بس'],['cost','تكلفة الوحدة (ج.م)','رقم'],['reorder','حد إعادة الطلب','رقم'],['safety','مخزون الأمان','رقم'],['prefSupplier','المورد المفضل','كود المورد أو اسمه زي ما هو متسجل']],
-    example:['','صاج مجلفن 0.8 مم','خامات','01','كجم','WH01-A01-1','صاج',1500,62,2500,1000,'SUP-R-001']}
+    cols:[['sku','كود الصنف','اختياري. لو سبته فاضي هيتعمل من النوع والمجموعة (RM-01-0001)'],['name','اسم الصنف *','إجباري. لو الاسم أو الكود موجود قبل كده، بياناته هتتحدث'],['type','النوع *',Object.values(ITEM_T).join(' / ')],['grp','المجموعة','رقمين، مثلًا 01 صاج · 02 بلاستيك (لو فاضي: 01)'],['unit','الوحدة','كجم / طن / قطعة / متر / لتر / لفة / كرتونة'],['location','موقع التخزين','كود المخزن والرف، مثلًا WH01-A03-2'],['category','التصنيف','عائلة الصنف تحت المخزن، مثلًا مكسرات أو علب'],['onHand','الرصيد الافتتاحي','رقم من الجرد الفعلي. بيتسجل للأصناف الجديدة بس'],['cost','تكلفة الوحدة (ج.م)','رقم'],['price','سعر البيع للفروع (ج.م)','رقم، من غير ضريبة. ولو عايز تحدّث الأسعار بس: كفاية الكود والسعر للأصناف الموجودة'],['reorder','حد إعادة الطلب','رقم'],['safety','مخزون الأمان','رقم'],['prefSupplier','المورد المفضل','كود المورد أو اسمه زي ما هو متسجل']],
+    example:['','صاج مجلفن 0.8 مم','خامات','01','كجم','WH01-A01-1','صاج',1500,62,'',2500,1000,'SUP-R-001']}
 };
 const revMap=o=>{const r={};Object.entries(o).forEach(([k,v])=>{r[String(Array.isArray(v)?v[0]:v).trim()]=k;r[k]=k});return r};
 async function saveXlsx(X,wb,filename){
@@ -2096,7 +2127,10 @@ function buildImport(k,raw){
     if(r.every(v=>String(v??'').trim()===''))return;
     const g=f=>idx[f]==null?'':String(r[idx[f]]??'').trim();
     const numv=f=>{const v=g(f);if(v==='')return null;const x=toNum(v);if(isNaN(x)){row.errors.push(`«${norm(t.cols.find(c=>c[0]===f)[1])}» مش رقم`);return null}return x};
-    const row={line:n+2,errors:[],data:{},target:null,warn:''},name=g('name');
+    const row={line:n+2,errors:[],data:{},target:null,warn:''};let name=g('name');
+    // items: a row whose code matches an existing item may leave name/type blank (e.g. a prices-only sheet) - they're kept as they are
+    const exIt=k==='items'&&g('sku')?S.items.find(i=>String(i.sku||'').toUpperCase()===g('sku').toUpperCase()):null;
+    if(!name&&exIt)name=exIt.name;
     if(!name)row.errors.push('الاسم فاضي');
     if(k==='suppliers'){
       const cat=catR[g('category')]||'';if(!cat)row.errors.push('الفئة مش معروفة');
@@ -2108,15 +2142,15 @@ function buildImport(k,raw){
       const lead=numv('leadDays');
       row.data={code:cd,name,category:cat,status:st||'approved',contact:g('contact'),phone:g('phone'),email:g('email'),city:g('city'),leadDays:lead,terms:g('terms'),notes:g('notes')};
     }else{
-      const type=typR[g('type')]||'';if(!type)row.errors.push('النوع مش معروف');
-      const grp=grp2(g('grp')||'01');
+      const type=typR[g('type')]||(!g('type')&&exIt?exIt.type:'');if(!type)row.errors.push('النوع مش معروف');
+      const grp=grp2(g('grp')||(exIt&&exIt.grp)||'01');
       let cd=g('sku').toUpperCase();const ex=(cd&&S.items.find(i=>String(i.sku||'').toUpperCase()===cd))||(name&&S.items.find(i=>i.name.trim()===name));row.target=ex?ex.id:null;
       if(!cd)cd=ex&&ex.sku?ex.sku:(type?nextCode(codes,(ITEM_PFX[type]||'IT')+'-'+grp+'-',4):'');
       if(cd&&S.items.some(i=>i.id!==(ex&&ex.id)&&String(i.sku||'').toUpperCase()===cd))row.errors.push('الكود مستخدم لصنف تاني');
       if(cd&&seen.has(cd))row.errors.push('الكود متكرر في الملف');
       const ps=g('prefSupplier');let pref='';if(ps){const s=S.suppliers.find(s=>String(s.code||'').toUpperCase()===ps.toUpperCase()||s.name.trim()===ps);if(s)pref=s.id;else row.warn='المورد المفضل مش متسجل، هيتساب فاضي'}
       row.onHand=numv('onHand');
-      row.data={sku:cd,name,type,grp,unit:g('unit'),location:g('location').toUpperCase(),...(g('category')?{category:g('category')}:{}),cost:numv('cost'),reorder:numv('reorder'),safety:numv('safety'),prefSupplier:pref};
+      row.data={sku:cd,name,type,grp,unit:g('unit'),location:g('location').toUpperCase(),...(g('category')?{category:g('category')}:{}),cost:numv('cost'),price:numv('price'),reorder:numv('reorder'),safety:numv('safety'),prefSupplier:pref};
       if(ex&&row.onHand)row.warn=(row.warn?row.warn+' · ':'')+'الصنف موجود: الرصيد مش هيتغير (استخدم تسوية جرد)';
     }
     const cd=k==='suppliers'?row.data.code:row.data.sku;if(cd){seen.add(cd);if(!row.errors.length)codes.push(cd)}
@@ -2507,13 +2541,14 @@ function buildWorkbook(X,D){
   const nG=sheet('الاستلام',['إذن الاستلام','التاريخ','المورد','أمر الشراء','الصنف','الكمية','سعر الوحدة','القيمة','اللوط','إذن المورد','الفحص'],gRows,[16,11,24,16,30,10,12,14,14,12,14]);
   r=1;const qRows=D.ins.map(x=>{r++;return[x.no,x.inspectedAt,supName(x.supplierId),itemName(x.itemId),x.lot,n(x.qty),n(x.accepted),n(x.rejected),f(`IF(F${r}=0,0,G${r}/F${r})`,P,x.qty?x.accepted/x.qty:0),QC_D[x.decision]?QC_D[x.decision][0]:'',x.ncr||'']});
   const nQ=sheet('الجودة',['رقم الفحص','التاريخ','المورد','الصنف','اللوط','الكمية','المقبول','المرفوض','نسبة القبول','القرار','NCR'],qRows,[16,11,24,30,14,10,10,10,12,12,16]);
-  r=1;const iRows=[];D.iss.forEach(s=>(s.lines||[]).forEach(l=>{r++;iRows.push([s.no,s.date,s.dept,s.wo||'',itemName(l.itemId),n(l.qty),n(l.cost),f(`F${r}*G${r}`,N,l.qty*l.cost),n(l.returned||0),uLabel(s.createdBy)])}));
-  const nI=sheet('الصرف',['إذن الصرف','التاريخ','الجهة','أمر التشغيل','الصنف','الكمية','تكلفة الوحدة','القيمة','المرتجع','بواسطة'],iRows,[16,11,16,14,30,10,12,14,10,16]);
+  r=1;const iRows=[];let brSale=0,brCost=0;D.iss.forEach(s=>{const br=isBranchIssue(s);(s.lines||[]).forEach(l=>{r++;const p=linePrice(l);if(br){brSale+=l.qty*p;brCost+=l.qty*l.cost}
+    iRows.push([s.no,s.date,s.dept,s.wo||'',itemName(l.itemId),n(l.qty),n(l.cost),f(`F${r}*G${r}`,N,l.qty*l.cost),n(l.returned||0),uLabel(s.createdBy),...(br?[n(p),f(`F${r}*K${r}`,N,l.qty*p),f(`L${r}-H${r}`,N,l.qty*(p-l.cost))]:['','',''])])})});
+  const nI=sheet('الصرف',['إذن الصرف','التاريخ','الجهة','أمر التشغيل','الصنف','الكمية','تكلفة الوحدة','القيمة','المرتجع','بواسطة','سعر البيع (فروع)','القيمة بسعر البيع','الهامش'],iRows,[16,11,16,14,30,10,12,14,10,16,14,16,14]);
   r=1;const rRows=[];D.rr.forEach(x=>(x.lines||[]).forEach(l=>{r++;rRows.push(['مرتجع لمورد',x.no,x.date,supName(x.supplierId),itemName(l.itemId),n(l.qty),n(l.price),f(`F${r}*G${r}`,N,l.qty*l.price),(l.src==='rejected'?'مرفوض في الفحص':'من المخزون')+(x.creditNo?' · إشعار '+x.creditNo:'')])}));
   D.ir.forEach(x=>(x.lines||[]).forEach(l=>{r++;rRows.push(['مرتجع صرف',x.no,x.date,x.dept||'',itemName(l.itemId),n(l.qty),n(l.cost),f(`F${r}*G${r}`,N,l.qty*l.cost),x.condition==='good'?'سليم: رجع المخزون':'تالف'])}));
   const nR=sheet('المرتجعات',['النوع','الرقم','التاريخ','الطرف','الصنف','الكمية','قيمة الوحدة','القيمة','ملاحظة'],rRows,[14,16,11,24,30,10,12,14,28]);
-  r=1;const sRows=[...S.items].sort((a,b)=>(a.sku||'').localeCompare(b.sku||'')).map(i=>{r++;return[i.sku||'',i.name,ITEM_T[i.type]||'',i.unit||'',n(i.onHand),n(i.cost),f(`E${r}*F${r}`,N,(+i.onHand||0)*(+i.cost||0)),n(i.reorder),n(i.safety),{t:'s',v:(+i.onHand||0)<=0?'نفد':(+i.onHand||0)<=(+i.safety||0)?'تحت مخزون الأمان':(+i.onHand||0)<=(+i.reorder||0)?'وصل حد الطلب':'كافي',f:`IF(E${r}<=0,"نفد",IF(E${r}<=I${r},"تحت مخزون الأمان",IF(E${r}<=H${r},"وصل حد الطلب","كافي")))`}]});
-  const nS=sheet('المخزون',['الكود','الصنف','النوع','الوحدة','الرصيد','تكلفة الوحدة','القيمة','حد إعادة الطلب','مخزون الأمان','الحالة'],sRows,[12,32,12,8,12,12,14,14,12,18]);
+  r=1;const sRows=[...S.items].sort((a,b)=>(a.sku||'').localeCompare(b.sku||'')).map(i=>{r++;return[i.sku||'',i.name,ITEM_T[i.type]||'',i.unit||'',n(i.onHand),n(i.cost),f(`E${r}*F${r}`,N,(+i.onHand||0)*(+i.cost||0)),n(i.reorder),n(i.safety),{t:'s',v:(+i.onHand||0)<=0?'نفد':(+i.onHand||0)<=(+i.safety||0)?'تحت مخزون الأمان':(+i.onHand||0)<=(+i.reorder||0)?'وصل حد الطلب':'كافي',f:`IF(E${r}<=0,"نفد",IF(E${r}<=I${r},"تحت مخزون الأمان",IF(E${r}<=H${r},"وصل حد الطلب","كافي")))`},+i.price?n(i.price):'']});
+  const nS=sheet('المخزون',['الكود','الصنف','النوع','الوحدة','الرصيد','تكلفة الوحدة','القيمة','حد إعادة الطلب','مخزون الأمان','الحالة','سعر البيع للفروع'],sRows,[12,32,12,8,12,12,14,14,12,18,14]);
   sheet('الموردين',['المورد','حجم التعامل','لوطات مفحوصة','نسبة القبول','الالتزام بالمواعيد','مرتجعات'],D.sup.map(x=>[x.s.name,n(x.spend),n(x.lots,'0'),x.quality==null?'':n(x.quality/100,P),x.onTime==null?'':n(x.onTime/100,P),n(x.ret)]),[28,16,14,14,16,14]);
   const lastMove={};S.movements.forEach(m=>{if((m.ts||0)>(lastMove[m.itemId]||0))lastMove[m.itemId]=m.ts});
   r=1;const stRows=[...S.items].filter(i=>(+i.onHand||0)>0).map(i=>{const lt=lastMove[i.id]||+i.createdAt||0,days=lt?Math.floor((Date.now()-lt)/86400000):'';return{i,lt,days}}).sort((a,b)=>(b.days===''?-1:b.days)-(a.days===''?-1:a.days)).map(({i,lt,days})=>{r++;return[i.sku||'',i.name,ITEM_T[i.type]||'',n(i.onHand),n(i.cost),f(`D${r}*E${r}`,N,(+i.onHand||0)*(+i.cost||0)),lt?fmtTs(lt).slice(0,10):'مفيش حركة مسجلة',{t:'n',v:days===''?0:days,z:'0'},{t:'s',v:(days===''||days>=90)?'راكد':'نشط',f:`IF(OR(H${r}="",H${r}>=90),"راكد","نشط")`}]});
@@ -2526,6 +2561,7 @@ function buildWorkbook(X,D){
     ['التوفير من مقارنة العروض',n(D.savTotal)],['قيمة الاستلام',sum_('الاستلام','H',nG,linesVal(D.grns,'price'))],
     ['نسبة قبول الجودة',f(`IFERROR(SUM(${q('الجودة')}!G2:G${last(nQ)})/SUM(${q('الجودة')}!F2:F${last(nQ)}),0)`,P,D.insQ?D.insA/D.insQ:0)],
     ['تكلفة الصرف',sum_('الصرف','H',nI,linesVal(D.iss,'cost'))],
+    ['تسليم الفروع بسعر البيع',sum_('الصرف','L',nI,brSale)],['هامش تسليم الفروع',sum_('الصرف','M',nI,brSale-brCost)],
     ['مرتجعات لموردين',f(`SUMIF(${q('المرتجعات')}!A2:A${last(nR)},"مرتجع لمورد",${q('المرتجعات')}!H2:H${last(nR)})`,N,linesVal(D.rr,'price'))],
     ['مرتجعات صرف',f(`SUMIF(${q('المرتجعات')}!A2:A${last(nR)},"مرتجع صرف",${q('المرتجعات')}!H2:H${last(nR)})`,N,linesVal(D.ir,'cost'))],
     ['قيمة المخزون الحالية',sum_('المخزون','G',nS,D.invVal)],

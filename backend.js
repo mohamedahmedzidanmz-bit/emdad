@@ -123,8 +123,11 @@
   else {
     sb.auth.onAuthStateChange((ev, s) => {
       if (ev === 'PASSWORD_RECOVERY') { domReady.then(() => screen('newpw', 'اكتب الباسورد الجديد.', 'ok')); return; }
+      // signed back in after the session ran out mid-work: a different account means a clean reload,
+      // the same account just drops the sign-in overlay so whatever form was open underneath is still there
+      if (s && session && s.user.id !== session.user.id) { location.reload(); return; }
       if (s && !session) signedIn(s);
-      else if (s) session = s;
+      else if (s) { session = s; if (box && !box.hidden && ev === 'SIGNED_IN') { box.hidden = true; resyncAll(true); } }
       if (ev === 'SIGNED_OUT' && session) location.reload();
     });
     sb.auth.getSession().then(({ data }) => { if (data.session) { if (!session) signedIn(data.session); } else domReady.then(() => { if (!session) screen('login'); }); });
@@ -153,6 +156,41 @@
   const PARTNER_SCALED_COLS = new Set(['suppliers', 'rfqs', 'pos', 'grns', 'inspections', 'items',
     'movements', 'issues', 'rreturns', 'ireturns', 'warehouses', 'depts', 'counts', 'sales',
     'revals', 'bills', 'payments', 'shipments', 'custody']);
+  /* ---------- keeping the sign-in alive ----------
+     supabase-js refreshes the access token on a timer, but a laptop that slept or a tab Windows/Chrome
+     throttled in the background can miss that timer, and the next save then fails with "JWT expired"
+     (seen live 2026-12-01 on a long issue voucher). So: check the token before every request, refresh it
+     if it's about to run out, and if a request still comes back expired, refresh once and retry it.
+     If the refresh itself fails (signed out elsewhere, refresh token gone), show the sign-in box ON TOP of
+     the page - after signing in, the form that was being filled is still there and can be saved again. */
+  const isJwtErr = e => { const m = String(e && (e.message || e.msg) || ''); return /jwt|token.*expired|expired.*token/i.test(m) || String(e && e.code) === 'PGRST301' || String(e && e.code) === 'PGRST303'; };
+  let refreshing = null;
+  function refreshNow() {
+    if (!refreshing) refreshing = sb.auth.refreshSession().then(({ data, error }) => {
+      if (error || !data || !data.session) throw error || new Error('no session');
+      session = data.session; return data.session;
+    }).finally(() => { refreshing = null; });
+    return refreshing;
+  }
+  async function ensureFresh() {
+    const { data } = await sb.auth.getSession();
+    const s = data && data.session;
+    if (s && (s.expires_at || 0) * 1000 - Date.now() > 60000) return;
+    try { await refreshNow(); } catch (e) { needLogin(); throw sessionErr(); }
+  }
+  const sessionErr = () => { const e = new Error('الجلسة خلصت. ادخل تاني من الشاشة اللي ظهرت، وبعدها دوس حفظ تاني — اللي كتبته لسه موجود.'); e.code = 'unauthenticated'; return e; };
+  function needLogin() { domReady.then(() => screen('login', 'الجلسة خلصت. ادخل تاني وكمّل شغلك من مكانه، مفيش حاجة اتمسحت من اللي كنت بتكتبه.', 'bad')); }
+  // run a Supabase request with a fresh token; on an "expired" answer refresh once and try again
+  async function withAuth(fn) {
+    await ensureFresh();
+    let r = await fn();
+    if (r && r.error && isJwtErr(r.error)) {
+      try { await refreshNow(); } catch (e) { needLogin(); throw sessionErr(); }
+      r = await fn();
+      if (r && r.error && isJwtErr(r.error)) { needLogin(); throw sessionErr(); }
+    }
+    return r;
+  }
   const mapErr = e => { const c = String(e && e.code || ''); const err = new Error(e && e.message || 'خطأ في الحفظ'); err.code = c === '42501' || /row-level security/i.test(err.message) ? 'invalid_argument' : /fetch|network/i.test(err.message) ? 'unavailable' : c; return err; };
   function emit(col) { const s = subs.get(col); if (!s) return; const docs = [...s.map.entries()].map(([id, data]) => ({ id, data: () => data })); s.cbs.forEach(cb => { try { cb({ docs }); } catch (e) { console.error(e); } }); }
   // "items" loads through a view that strips onHand/cost for the clerk role (a clerk still needs
@@ -170,7 +208,7 @@
     const table = (isPartner && PARTNER_SCALED_COLS.has(col)) ? 'docs_for_partner'
       : col === 'items' ? 'docs_items_masked' : 'docs';
     for (let from = 0; ; from += 1000) {
-      const { data, error } = await sb.from(table).select('id,data').eq('col', col).range(from, from + 999);
+      const { data, error } = await withAuth(() => sb.from(table).select('id,data').eq('col', col).range(from, from + 999));
       if (error) throw mapErr(error);
       data.forEach(r => all.set(r.id, r.data));
       if (data.length < 1000) break;
@@ -195,18 +233,22 @@
   // has actually stopped delivering updates (no CLOSED/TIMED_OUT event fires) - so whenever the tab comes back
   // to the front, or the device regains network, force a full refetch of everything rather than trust the channel
   let lastResync = 0;
-  function resyncAll() { const now = Date.now(); if (now - lastResync < 3000) return; lastResync = now; subs.forEach((_, col) => loadCol(col).catch(console.error)); }
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') resyncAll(); });
-  window.addEventListener('online', resyncAll);
-  window.addEventListener('pageshow', resyncAll);
+  function resyncAll(force) {
+    const now = Date.now(); if (!force && now - lastResync < 3000) return; lastResync = now;
+    // refresh the token first (a slept laptop comes back with an expired one), then refetch everything
+    ensureFresh().then(() => subs.forEach((_, col) => loadCol(col).catch(console.error)), () => {});
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && session) resyncAll(); });
+  window.addEventListener('online', () => { if (session) resyncAll(); });
+  window.addEventListener('pageshow', () => { if (session) resyncAll(); });
   const db = {
-    async rpc(fn, args) { const { data, error } = await sb.rpc(fn, args); if (error) throw mapErr(error); return data; },
+    async rpc(fn, args) { const { data, error } = await withAuth(() => sb.rpc(fn, args)); if (error) throw mapErr(error); return data; },
     collection(col) {
       return {
         doc(id) {
           return {
-            async set(data) { const { error } = await sb.from('docs').upsert({ col, id, data, updated_at: new Date().toISOString() }); if (error) throw mapErr(error); },
-            async delete() { const { error } = await sb.from('docs').delete().eq('col', col).eq('id', id); if (error) throw mapErr(error); }
+            async set(data) { const { error } = await withAuth(() => sb.from('docs').upsert({ col, id, data, updated_at: new Date().toISOString() })); if (error) throw mapErr(error); },
+            async delete() { const { error } = await withAuth(() => sb.from('docs').delete().eq('col', col).eq('id', id)); if (error) throw mapErr(error); }
           };
         },
         onSnapshot(cb, errCb) {
