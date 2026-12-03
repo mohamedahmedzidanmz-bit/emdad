@@ -1357,8 +1357,8 @@ function cancelIssueForm(id,redo){
   async fd=>{const reason=String(fd.get('reason')||'').trim();if(!reason){toast('اكتب سبب الإلغاء','bad');return false}
     const cur=byId('issues',id);if(!cur||!activeDoc(cur))return;
     for(const l of cur.lines||[]){const q=Math.round(Math.max(0,l.qty-(l.returned||0))*1000)/1000;if(q>0)await addMovement(l.itemId,q,'cancel',cur.no,'إلغاء: '+reason,null,{key:cur.no+'-CX-'+l.itemId+'-'+(cur.lines.indexOf(l)),date:today()})}
-    await patch('issues',id,{status:'cancelled',cancelReason:reason,cancelledBy:me.id||'',cancelledAt:Date.now()},'إلغاء الإذن: '+reason);toast(`اتلغى الإذن ${cur.no} والكمية رجعت المخزون`);
-    if(redo){const pre={dept:cur.dept,wo:cur.wo,by:cur.by,notes:cur.notes,date:cur.date,lines:(cur.lines||[]).map(l=>({itemId:l.itemId,qty:Math.max(0,l.qty-(l.returned||0))}))};
+    await patch('issues',id,{status:'cancelled',cancelReason:reason,cancelledBy:me.id||'',cancelledAt:Date.now(),cancelRedo:!!redo,rvLog:[...(cur.rvLog||[]),{from:rvOf(cur),to:'cancelled',by:me.id||'',at:Date.now(),note:reason,redo:!!redo}]},'إلغاء الإذن: '+reason);toast(`اتلغى الإذن ${cur.no} والكمية رجعت المخزون`);
+    if(redo){const pre={replaces:cur.id,dept:cur.dept,wo:cur.wo,by:cur.by,notes:cur.notes,date:cur.date,lines:(cur.lines||[]).map(l=>({itemId:l.itemId,qty:Math.max(0,l.qty-(l.returned||0))}))};
       setTimeout(()=>issueForm(null,isBranchIssue(cur)?'branch':undefined,pre),60)}
   });
 }
@@ -1373,7 +1373,7 @@ function cancelGrnForm(id){
     const cur=byId('grns',id);if(!cur||!activeDoc(cur))return;
     for(const x of S.inspections.filter(x=>x.grn===cur.no&&x.status==='pending'))await patch('inspections',x.id,{status:'cancelled'},'إلغاء إذن الاستلام '+cur.no);
     if(cur.poId){const p=byId('pos',cur.poId);if(p){const pl=clone(p.lines||[]);(p.receipts||[]).filter(r=>r.grn===cur.no).forEach(r=>{const ln=pl.find(x=>x.itemId===r.itemId);if(ln)ln.received=Math.max(0,(ln.received||0)-r.qty)});await patch('pos',p.id,{lines:pl,receipts:(p.receipts||[]).filter(r=>r.grn!==cur.no)},'إلغاء إذن الاستلام '+cur.no)}}
-    await patch('grns',id,{status:'cancelled',cancelReason:reason,cancelledBy:me.id||'',cancelledAt:Date.now()},'إلغاء الإذن: '+reason);toast(`اتلغى إذن الاستلام ${cur.no}`);
+    await patch('grns',id,{status:'cancelled',cancelReason:reason,cancelledBy:me.id||'',cancelledAt:Date.now(),rvLog:[...(cur.rvLog||[]),{from:rvOf(cur),to:'cancelled',by:me.id||'',at:Date.now(),note:reason}]},'إلغاء الإذن: '+reason);toast(`اتلغى إذن الاستلام ${cur.no}`);
   });
 }
 // posted = locked: no cancel. A voucher the reviewer sent back can be cancelled and re-entered by data entry itself.
@@ -1461,6 +1461,8 @@ async function rvSet(col,id,to,note){
   if(to==='reviewed')Object.assign(d,{reviewedBy:me.id||'',reviewedAt:now});
   if(to==='posted')Object.assign(d,{postedBy:me.id||'',postedAt:now},from==='entered'?{reviewedBy:x.reviewedBy||'',postSkippedReview:true}:{});
   if(to==='returned')Object.assign(d,{rvNote:note||'',returnedBy:me.id||'',returnedAt:now});
+  // full, uncapped trail of every stage change: the error report (تقرير الأخطاء) is built from it
+  d.rvLog=[...(x.rvLog||[]),Object.assign({from,to,by:me.id||'',at:now},note?{note}:{})];
   const txt={reviewed:'اتراجع',posted:from==='entered'?'اتعمد واترحّل (من غير مراجعة)':'اتعمد واترحّل',returned:'رجع للتصحيح: '+(note||''),entered:'اتصلّح ورجع للمراجعة'}[to];
   await patch(col,id,d,txt);
 }
@@ -1469,8 +1471,48 @@ function rvBackForm(col,id){
   openDrawer(`رجّع ${x.no} للتصحيح`,`<form class="main"><div class="fg">${area('إيه اللي محتاج يتصلّح؟','note','')}</div>${formActions('رجّعه للي دخّله')}</form>`,
   async fd=>{const n=String(fd.get('note')||'').trim();if(!n){toast('اكتب الملاحظة عشان اللي دخّله يعرف يصلّح إيه','bad');return false}await rvSet(col,id,'returned',n);toast('رجع للتصحيح')});
 }
+/* ---------- error report (تقرير الأخطاء): how often each data-entry person's work gets sent back, and what the reviewer did ---------- */
+// an issue re-entered after a return points back at the one it replaced (replaces): the before/after diff is the actual correction
+function fixDiff(oldDoc,newDoc){
+  const q=d=>{const m={};(d.lines||[]).forEach(l=>m[l.itemId]=(m[l.itemId]||0)+(+l.qty||0));return m};
+  const a=q(oldDoc),b=q(newDoc),out=[];
+  new Set([...Object.keys(a),...Object.keys(b)]).forEach(id=>{const x=a[id]||0,y=b[id]||0;if(Math.round((x-y)*1000))out.push(!x?`اتضاف ${itemName(id)} ${num(y,2)}`:!y?`اتشال ${itemName(id)} (${num(x,2)})`:`${itemName(id)}: ${num(x,2)} ← ${num(y,2)}`)});
+  if(oldDoc.dept!==newDoc.dept)out.push(`الجهة: ${oldDoc.dept} ← ${newDoc.dept}`);
+  if((oldDoc.wo||'')!==(newDoc.wo||''))out.push(`رقم السند: ${oldDoc.wo||'—'} ← ${newDoc.wo||'—'}`);
+  if(oldDoc.date!==newDoc.date)out.push(`التاريخ: ${oldDoc.date} ← ${newDoc.date}`);
+  return out;
+}
+function renderApprStats(mth){
+  const docs=RV_COLS.flatMap(col=>S[col].filter(x=>x.status!=='void'&&ym(x.date)===mth).map(x=>({col,x})));
+  const ev=d=>d.x.rvLog||[];
+  const P={},R={};const pe=u=>P[u]=P[u]||{u,n:0,ret:0,canc:0,pend:0};const re=u=>R[u]=R[u]||{u,rev:0,back:0,self:0,missed:0,hrs:[]};
+  const errs=[];
+  docs.forEach(d=>{const x=d.x,E=ev(d);
+    if(!x.replaces){const p=pe(x.createdBy||'');p.n++;
+      const backs=E.filter(e=>e.to==='returned');if(backs.length)p.ret++;
+      if(x.status==='cancelled'&&!x.cancelRedo)p.canc++;
+      if(x.status!=='cancelled'&&['entered','returned'].includes(rvOf(x)))p.pend++;
+      backs.forEach(e=>{const fixed=S.issues.find(n=>n.replaces===x.id);errs.push({d,e,fixed,diff:fixed?fixDiff(x,fixed):[]})});
+      if(x.status==='cancelled'&&!x.cancelRedo){const e=E.find(e=>e.to==='cancelled')||{by:x.cancelledBy,at:x.cancelledAt,note:x.cancelReason};errs.push({d,e:Object.assign({},e,{to:'cancelled'}),fixed:null,diff:[]})}}
+    E.forEach((e,i)=>{
+      if(e.to==='reviewed'){const r=re(e.by);r.rev++;if(e.by===x.createdBy)r.self++;r.hrs.push((e.at-(+x.createdAt||+x.ts||e.at))/36e5);
+        // something this reviewer passed that the approver later sent back or cancelled = an error that got past review
+        if(E.slice(i+1).some(f=>(f.to==='returned'&&f.from==='reviewed')||f.to==='cancelled'))r.missed++}
+      if(e.to==='returned'&&e.from==='entered')re(e.by).back++});
+  });
+  const pct=(a,b)=>b?num(a/b*100,1)+'%':'—';
+  const pRows=Object.values(P).sort((a,b)=>b.n-a.n).map(p=>`<tr><td><b>${whoH(p.u)}</b></td><td class="num">${p.n}</td><td class="num">${p.ret}</td><td class="num">${p.canc}</td><td class="num"><b style="color:var(--${(p.ret+p.canc)/Math.max(1,p.n)>0.05?'bad':'ok'})">${pct(p.ret+p.canc,p.n)}</b></td><td class="num">${p.pend}</td></tr>`);
+  const rRows=Object.values(R).sort((a,b)=>b.rev-a.rev).map(r=>{const h=r.hrs.length?sum(r.hrs,x=>x)/r.hrs.length:null;return`<tr><td><b>${whoH(r.u)}</b></td><td class="num">${r.rev}</td><td class="num">${r.back}</td><td class="num">${pct(r.back,r.rev+r.back)}</td><td class="num">${h==null?'—':h<1?num(h*60,0)+' دقيقة':h<48?num(h,1)+' ساعة':num(h/24,1)+' يوم'}</td><td class="num">${r.self?chip(String(r.self),'warn'):'0'}</td><td class="num">${r.missed?chip(String(r.missed),'bad'):'0'}</td></tr>`});
+  const eRows=errs.sort((a,b)=>(b.e.at||0)-(a.e.at||0)).map(({d,e,fixed,diff})=>`<tr class="click" data-a="${RV_OPEN[d.col]}" data-id="${d.x.id}"><td class="code">${fmtTs(e.at).slice(0,10)}</td><td>${chip(RV_T[d.col],'mute')} ${code(d.x.no)}${rvPaper(d.col,d.x)?`<span class="sub code">سند ${esc(rvPaper(d.col,d.x))}</span>`:''}</td><td>${whoH(d.x.createdBy)}</td><td>${e.to==='cancelled'?chip('اتلغى','bad'):chip(e.from==='reviewed'?'رجّعه المدير':'رجّعه المراجع','warn')} ${whoH(e.by)}</td><td>${esc(e.note||'—')}</td><td>${fixed?`${code(fixed.no)}<span class="sub">${diff.length?diff.map(esc).join('<br>'):'نفس البيانات'}</span>`:d.x.status==='cancelled'?'—':rvOf(d.x)==='returned'?chip('لسه ما اتصلّحش','warn'):'اتصلّح في نفس الإذن'}</td></tr>`);
+  return`<section class="panel"><h2>الإدخال: مين غلط قد إيه <small>${mth}</small></h2>${tbl(['اللي دخّل',['أذون دخّلها','num'],['رجعت للتصحيح','num'],['اتلغت (غلط)','num'],['نسبة الأخطاء','num'],['لسه ما اترحّلتش','num']],pRows,'مفيش أذون في الشهر ده.')}<p class="f" style="padding:6px 14px"><small>نسبة الأخطاء = (الأذون اللي رجعت للتصحيح + اللي المدير لغاها) ÷ الأذون اللي دخّلها. الإذن اللي اتعاد إدخاله بعد التصحيح مش بيتحسب مرتين.</small></p></section>
+  <section class="panel"><h2>المراجعة: عمل إيه</h2>${tbl(['المراجع',['راجع','num'],['رجّع للتصحيح','num'],['نسبة اللي رجّعه','num'],['متوسط وقت المراجعة','num'],['راجع شغله بنفسه','num'],['غلطات عدّت عليه','num']],rRows,'لسه محدش راجع حاجة في الشهر ده.')}<p class="f" style="padding:6px 14px"><small>«غلطات عدّت عليه» = أذون راجعها وبعد كده المدير رجّعها أو لغاها، يعني الغلطة ما اتمسكتش في المراجعة.</small></p></section>
+  <section class="panel"><h2>سجل الأخطاء والتصحيحات <small>${errs.length}</small></h2>${tbl(['التاريخ','الإذن','دخّله','اتمسك بواسطة','الغلطة (ملاحظة المراجع)','اتصلّح إزاي'],eRows,'مفيش أخطاء متسجلة في الشهر ده.')}</section>`;
+}
 function renderAppr(){
   const tab=ui.apprTab||(canPost()?'reviewed':'entered'),all=rvDocs(),hb=hideBalance();
+  if(tab==='stats'&&canPost()){const mth=ui.apprMonth||today().slice(0,7);const months=[...new Set([today().slice(0,7),mth,...RV_COLS.flatMap(c=>S[c].map(x=>ym(x.date)))])].filter(m=>/^\d{4}-\d{2}$/.test(m)).sort().reverse().slice(0,12);
+    return head('مراجعة واعتماد الأذون','تقرير الأخطاء: كل إدخال رجع للتصحيح أو اتلغى، ومين مسكه، واتصلّح إزاي.',`<select class="search" style="width:auto" data-k="apprMonth" aria-label="الشهر">${months.map(m=>`<option value="${m}"${m===mth?' selected':''}>${m}</option>`).join('')}</select>`)+
+    `<div>${seg('apprTab',[['entered',`للمراجعة (${all.filter(d=>rvOf(d.x)==='entered').length})`],['returned',`راجعة للتصحيح (${all.filter(d=>rvOf(d.x)==='returned').length})`],['reviewed',`للاعتماد (${all.filter(d=>rvOf(d.x)==='reviewed').length})`],['posted','اترحّلت'],['stats','تقرير الأخطاء']])}</div>`+renderApprStats(mth)}
   const cnt=k=>all.filter(d=>rvOf(d.x)===k).length;
   let list=all.filter(d=>rvOf(d.x)===tab);
   const mth=ui.apprMonth||today().slice(0,7);
@@ -1486,7 +1528,7 @@ function renderAppr(){
   const tools=tab==='posted'?`<select class="search" style="width:auto" data-k="apprMonth" aria-label="الشهر">${months.map(m=>`<option value="${m}"${m===mth?' selected':''}>${m}</option>`).join('')}</select>${canPost()?`<button class="btn w" data-a="rvExport" data-m="${mth}">ملف الحسابات (Excel)</button>`:''}`:'';
   const close=canPost()?`<section class="panel"><div class="pbody" style="padding:12px 16px;display:flex;gap:10px;align-items:end;flex-wrap:wrap"><div><b>قفل الفترة</b><p class="sub" style="margin:4px 0 0">${closedThrough()?`مقفولة لحد <b class="code">${closedThrough()}</b>. محدش يقدر يسجّل إذن بتاريخ قبله.`:'مفيش فترة مقفولة لسه.'}</p></div><label class="f"><span>اقفل لحد تاريخ</span><input type="date" id="closeDate" value="${esc(closedThrough()||'')}"></label><button class="btn" data-a="rvClose">اقفل</button></div></section>`:'';
   return head('مراجعة واعتماد الأذون','الإذن بيتسجّل ويحرّك المخزون على طول، وبعدين المراجع يقارنه بالسند الورقي، والمدير يعتمده فيترحّل ويتقفل.',tools)+
-  `<div>${seg('apprTab',[['entered',`للمراجعة (${cnt('entered')})`],['returned',`راجعة للتصحيح (${cnt('returned')})`],['reviewed',`للاعتماد (${cnt('reviewed')})`],['posted','اترحّلت']])}</div>`+
+  `<div>${seg('apprTab',[['entered',`للمراجعة (${cnt('entered')})`],['returned',`راجعة للتصحيح (${cnt('returned')})`],['reviewed',`للاعتماد (${cnt('reviewed')})`],['posted','اترحّلت'],...(canPost()?[['stats','تقرير الأخطاء']]:[])])}</div>`+
   (sec||`<section class="panel"><div class="empty"><b>${tab==='posted'?'مفيش أذون اترحّلت في الشهر ده':'مفيش حاجة هنا دلوقتي'}</b></div></section>`)+(tab==='posted'||tab==='reviewed'?close:'');
 }
 async function rvExport(m){
@@ -1560,7 +1602,7 @@ function issueForm(itemId,kind,pre){
     if(!isBranch&&deptRec&&deptRec.kind==='branch'){toast(`"${dept}" فرع. الصرف للفروع من «تسليم لفرع»`,'bad');return false}
     if(isBranch&&deptRec&&deptRec.kind!=='branch'){toast(`"${dept}" مش فرع — ده ${(DEPT_K[deptRec.kind]||DEPT_K.prod)[0]}. اختار فرع من القايمة`,'bad');return false}
     const toBranch=isBranch||(deptRec&&deptRec.kind==='branch');
-    await put('issues',no,{no,date:fd.get('date'),dept,wo,by:fd.get('by'),notes:fd.get('notes'),lines:lines.map(l=>{const it=byId('items',l.itemId)||{};return Object.assign({itemId:l.itemId,qty:l.qty,cost:+it.cost||0,returned:0},toBranch?{price:+it.price||0}:{})}),ts:Date.now()});
+    await put('issues',no,Object.assign({no,date:fd.get('date'),dept,wo,by:fd.get('by'),notes:fd.get('notes'),lines:lines.map(l=>{const it=byId('items',l.itemId)||{};return Object.assign({itemId:l.itemId,qty:l.qty,cost:+it.cost||0,returned:0},toBranch?{price:+it.price||0}:{})}),ts:Date.now()},pre.replaces?{replaces:pre.replaces}:{}));
     for(const[iid,q]of Object.entries(need))await addMovement(iid,-q,'issue',no,[dept,wo].filter(Boolean).join(' · '),null,{key:no+'-'+iid,date:fd.get('date')||today()});
     toast(isBranch?`اتسلّم إذن ${no} للفرع`:`اتصرف إذن ${no}`);
   },body=>{
