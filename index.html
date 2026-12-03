@@ -465,7 +465,7 @@ function effRole(role){
   return Object.assign({},base,{t:label,see:ov.see||base.see,edit:ov.edit||base.edit,approve:'approve'in ov?!!ov.approve:base.approve});
 }
 const roleDef=()=>effRole(myRole())||{see:['dash'],edit:[]};
-function canSee(v){if(v==='users')return myRole()==='admin';const r=roleDef();return r.see==='*'||r.see.includes(v)}
+function canSee(v){if(v==='users')return myRole()==='admin';if(v==='appr')return canReview()||canPost()||['warehouse','clerk'].includes(myRole());const r=roleDef();return r.see==='*'||r.see.includes(v)}
 function canEditMod(m){if(!canWrite)return false;const role=myRole();if(m==='admin')return role==='admin';if(m==='approve')return!!roleDef().approve;const r=roleDef();return r.edit==='*'||r.edit.includes(m)}
 const uLabel=u=>!u?'—':u===me.id?'انت':(names[u]||'…');
 const whoH=u=>`<span data-uid="${String(u||'').replace(/[^A-Za-z0-9_\-:.]/g,'')}">${uLabel(u).replace(/[<>&]/g,'')}</span>`;
@@ -684,6 +684,7 @@ const VIEWS={
   reports:{t:'تقارير الإدارة',r:renderReports,g:'الإدارة'},
   activity:{t:'سجل النشاط',r:renderActivity,g:'الإدارة'},
   seq:{t:'تسلسل الأذون',r:renderSeq,g:'الإدارة'},
+  appr:{t:'مراجعة واعتماد الأذون',r:renderAppr,g:'المخازن'},
   users:{t:'المستخدمين والصلاحيات',r:renderUsers,g:'الإدارة'},
   wh:{t:'المخازن',r:renderWh,g:'المخازن'},
   dept:{t:'الأقسام والفروع',r:renderDept,g:'المخازن'},
@@ -694,7 +695,7 @@ const VIEWS={
   payments:{t:'سداد الموردين',r:renderPayments,g:'الحسابات'},
   custody:{t:'العُهد',r:renderCustody,g:'المخازن'}
 };
-const VIEW_MOD={dash:'',reports:'',activity:'',users:'admin',seq:''};
+const VIEW_MOD={dash:'',reports:'',activity:'',users:'admin',seq:'',appr:''};
 const viewMod=v=>v in VIEW_MOD?VIEW_MOD[v]:v;
 function navCount(v){
   if(v==='rfqs')return[S.rfqs.filter(r=>r.status==='open').length,false];
@@ -704,20 +705,21 @@ function navCount(v){
   if(v==='inv'){const n=S.items.filter(isLow).length;return[n,n>0]}
   if(v==='ship')return[S.shipments.filter(s=>['prep','shipped','transit'].includes(s.status)).length,false];
   if(v==='rret'){const n=pendingRej().length;return[n,n>0]}
+  if(v==='appr'){const D=rvDocs();if(canPost()){const n=D.filter(d=>rvOf(d.x)==='reviewed').length;return[n,n>0]}if(canReview()){const n=D.filter(d=>rvOf(d.x)==='entered').length;return[n,n>0]}const n=D.filter(d=>rvOf(d.x)==='returned'&&d.x.createdBy===me.id).length;return[n,n>0]}
   return[0,false];
 }
 // Odoo-style apps: each groups a few menus (views) under one tile on the home menu
 const APPS=[
   {k:'dash',t:'لوحة التحكم',v:['dash'],c:'#714B67',i:'dash'},
   {k:'purchase',t:'المشتريات',v:['rfqs','pos','suppliers'],c:'#B5473A',i:'purchase'},
-  {k:'inventory',t:'المخزون',v:['inv','grn','issue','rret','iret','custody','wh','dept','count','sales','reval'],c:'#1E8A5A',i:'inventory'},
+  {k:'inventory',t:'المخزون',v:['inv','grn','issue','appr','rret','iret','custody','wh','dept','count','sales','reval'],c:'#1E8A5A',i:'inventory'},
   {k:'quality',t:'الجودة',v:['qa'],c:'#5B5FC7',i:'quality'},
   {k:'ship',t:'الشحن',v:['ship'],c:'#C27A12',i:'ship'},
   {k:'reports',t:'التقارير',v:['reports','activity','seq'],c:'#2F6FB0',i:'reports'},
   {k:'finance',t:'الحسابات المالية',v:['bills','payments'],c:'#8D5A2B',i:'money'},
   {k:'users',t:'الإعدادات',v:['users'],c:'#55606B',i:'users'}
 ];
-const MENU_T={dash:'نظرة عامة',rfqs:'طلبات عروض الأسعار',pos:'أوامر الشراء',suppliers:'الموردين',inv:'المنتجات',grn:'الاستلام',issue:'الصرف',rret:'مرتجعات لموردين',iret:'مرتجعات صرف',qa:'فحص الاستلام',ship:'الشحنات',reports:'تقارير الإدارة',activity:'سجل النشاط',seq:'تسلسل الأذون',users:'المستخدمين والصلاحيات',wh:'المخازن',dept:'الأقسام',count:'الجرد',sales:'مبيعات الفروع',reval:'إعادة التقييم',bills:'فواتير الموردين',payments:'سداد الموردين',custody:'العُهد'};
+const MENU_T={dash:'نظرة عامة',rfqs:'طلبات عروض الأسعار',pos:'أوامر الشراء',suppliers:'الموردين',inv:'المنتجات',grn:'الاستلام',issue:'الصرف',rret:'مرتجعات لموردين',iret:'مرتجعات صرف',qa:'فحص الاستلام',ship:'الشحنات',reports:'تقارير الإدارة',activity:'سجل النشاط',seq:'تسلسل الأذون',appr:'المراجعة والاعتماد',users:'المستخدمين والصلاحيات',wh:'المخازن',dept:'الأقسام',count:'الجرد',sales:'مبيعات الفروع',reval:'إعادة التقييم',bills:'فواتير الموردين',payments:'سداد الموردين',custody:'العُهد'};
 const appOf=v=>APPS.find(a=>a.v.includes(v))||APPS[0];
 
 function homeHtml(ready){
@@ -883,7 +885,7 @@ function renderUsers(){
   `<div class="note"><span>أي حد في التيم يعمل حساب من شاشة الدخول (إيميل وباسورد)، وبعدين يبعت طلب صلاحية يظهرلك هنا، أو تدوّر عليه بالاسم وتحدد دوره. مديرين النظام هما الإيميلات اللي في جدول <b>admins</b> في Supabase.</span></div>
   ${reqs.length?`<section class="panel"><h2>طلبات صلاحية <small>${reqs.length}</small></h2>${tbl(['الشخص','وقت الطلب','الدور',''],reqs.map(r=>`<tr><td>${whoH(r.id)}</td><td class="code">${fmtTs(r.ts)}</td><td>${roleSel(r.id,'viewer')}</td><td><span class="tags"><button class="btn sm pri" data-a="addRole" data-id="${esc(r.id)}">وافق</button><button class="btn sm danger" data-a="dismissReq" data-id="${esc(r.id)}">ارفض</button></span></td></tr>`),'')}</section>`:''}
   <section class="panel"><h2>أضف شخص من المؤسسة</h2><div class="pbody picker"><input class="search" id="userSearch" data-in="usearch" placeholder="اكتب اسم أو إيميل" style="width:100%" autocomplete="off"><div class="res" id="userRes" hidden></div></div></section>
-  <section class="panel"><h2>الفريق <small>${S.roles.length} شخص</small></h2>${tbl(['الشخص','الدور','آخر تعديل',''],S.roles.map(r=>`<tr><td>${whoH(r.id)}</td><td>${roleSel(r.id,r.role)}</td><td><span class="code">${fmtTs(r.updatedAt)}</span><span class="sub">${whoH(r.updatedBy)}</span></td><td><button class="btn sm danger" data-a="delRole" data-id="${esc(r.id)}">شيل الصلاحية</button></td></tr>`),'لسه مفيش حد متعيّن. أي حد يفتح الصفحة من غير دور هيقدر يبعت طلب صلاحية يظهرلك هنا، أو دور عليه بالاسم فوق.')}</section>
+  <section class="panel"><h2>الفريق <small>${S.roles.length} شخص</small></h2>${tbl(['الشخص','الدور','مراجع الأذون','آخر تعديل',''],S.roles.map(r=>`<tr><td>${whoH(r.id)}</td><td>${roleSel(r.id,r.role)}</td><td><label style="display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" data-review-for="${esc(r.id)}"${r.review?' checked':''}> بيراجع</label></td><td><span class="code">${fmtTs(r.updatedAt)}</span><span class="sub">${whoH(r.updatedBy)}</span></td><td><button class="btn sm danger" data-a="delRole" data-id="${esc(r.id)}">شيل الصلاحية</button></td></tr>`),'لسه مفيش حد متعيّن. أي حد يفتح الصفحة من غير دور هيقدر يبعت طلب صلاحية يظهرلك هنا، أو دور عليه بالاسم فوق.')}</section>
   <section class="panel"><h2>مين يقدر يعمل إيه</h2><div class="note"><span>دور الأدمن ثابت دايمًا (كل الصلاحيات)، والباقي تقدر تعدّل شاشاته بتشيك بوكس من زرار "تعديل".</span></div>${tbl(['الدور','بيشوف','بيسجّل في',''],['admin',...ASSIGNABLE].map(k=>{const r=effRole(k);const custom=k!=='admin'&&k!=='partner'&&cfg().rolePerms&&cfg().rolePerms[k];return`<tr><td><b>${r.t}</b>${r.approve?'<span class="sub">بيعتمد أوامر الشراء</span>':''}${k==='admin'?'<span class="sub">الإيميلات اللي في جدول admins</span>':''}${k==='partner'?'<span class="sub">قراءة بس، بنسبة من الإعدادات العامة</span>':''}${custom?'<span class="sub">مخصص</span>':''}</td><td>${lab(r.see)}${k==='admin'?'، والمستخدمين والإعدادات':''}</td><td>${r.edit==='*'?'كل حاجة':r.edit.length?lab(r.edit):'مش بيسجّل'}</td><td>${k==='admin'||k==='partner'?'':`<button class="btn sm" data-a="editRolePerms" data-id="${k}">تعديل</button>`}</td></tr>`}),'')}</section>
   <section class="panel"><h2>منطقة الخطر</h2><div class="pbody" style="padding:14px"><div class="note${cfg().maintenance?' warn':''}"><span><b>${cfg().maintenance?'البرنامج معطّل دلوقتي':'تعطيل البرنامج مؤقتًا'}:</b> ${cfg().maintenance?'كل المستخدمين (غير المدير/الإدارة) شايفين شاشة "تحت الصيانة" دلوقتي بدل البرنامج. دوس الزرار عشان ترجّعه يشتغل لهم تاني.':'يقفل البرنامج مؤقتًا لأي حد غير المدير/الإدارة (بيشوفوا شاشة "تحت الصيانة") — مفيد وقت التفريغ/الاسترجاع عشان محدش يستخدم البرنامج ويعمل تعارض مع العملية.'}</span><button class="btn ${cfg().maintenance?'pri':'danger'} w" data-a="toggleMaintenance" style="margin-top:10px">${cfg().maintenance?'إلغاء التعطيل':'تعطيل البرنامج دلوقتي'}</button></div></div>
   <div class="pbody" style="padding:14px"><div class="note warn"><span><b>تفريغ البرنامج لعرض تجريبي (ديمو):</b> بيمسح كل بيانات العمل (موردين، أصناف، أوامر، فواتير... كل حاجة) ويرجّع البرنامج لوحة بيضاء تمامًا، بعد ما ينزّلك نسخة احتياطية كاملة أوتوماتيك الأول. الصلاحيات والأدوار بتفضل زي ما هي وملك المدير هيفضل يقدر يدخل. سجل النشاط الأمني (audit) مينفعش يتمسح خالص حتى من غير دي — ده مقصود، فهيفضل فيه تاريخ قديم ظاهر في شاشة «سجل النشاط» لو فتحتها وقت العرض.</span><button class="btn danger w" data-a="wipeDemo" style="margin-top:10px">تفريغ البرنامج دلوقتي</button></div>
@@ -1261,8 +1263,9 @@ function grnForm(poId){
   <div class="fg">${area('ملاحظات الاستلام','notes','')}</div>
   ${formActions('سجّل الاستلام وابعت للفحص')}</form>`,
   async fd=>{
+    if(closedGuard(fd.get('date')))return false;
     const pno=String(fd.get('paperNo')||'').trim();
-    if(pno&&!drawerNos.GRN){const u=paperUsers('grns','',pno);if(u.length){toast(`رقم السند ${pno} متسجل قبل كده في ${u.map(x=>x.no+(x.status?' ('+DOC_ST[x.status][0]+')':'')).join('، ')}`,'bad');return false}}
+    if(pno&&!drawerNos.GRN){const u=paperUsers('grns','',pno).filter(x=>x.status!=='cancelled');if(u.length){toast(`رقم السند ${pno} متسجل قبل كده في ${u.map(x=>x.no+(x.status?' ('+DOC_ST[x.status][0]+')':'')).join('، ')}`,'bad');return false}}
     const pid=fd.get('poId'),date=fd.get('date'),lot=fd.get('lot').trim(),expiry=fd.get('expiry')||'',no=formNo('GRN');let lines=[],supplierId,poNo='';
     if(pid){
       const cur=byId('pos',pid);supplierId=cur.supplierId;poNo=cur.no;const pl=clone(cur.lines||[]),rc=clone(cur.receipts||[]);
@@ -1290,7 +1293,7 @@ function openGrn(id){
   const g=byId('grns',id);if(!g)return;if(g.status==='void')return openVoidDoc('grns',g);const ins=S.inspections.filter(x=>x.grn===g.no);const hb=hideBalance();
   const rows=(g.lines||[]).map(l=>{const x=ins.find(i=>i.itemId===l.itemId);let st=chip('—','mute');if(x)st=x.status==='pending'?chip('منتظر فحص','warn'):x.status==='cancelled'?chip('اتلغى قبل الفحص','mute'):chip(`مقبول ${num(x.accepted,2)}${x.rejected?` · مرفوض ${num(x.rejected,2)}`:''}`,x.rejected?'bad':'ok');return hb?`<tr><td>${esc(itemName(l.itemId))}</td><td class="num">${num(l.qty,2)} ${esc(itemUnit(l.itemId))}</td><td>${st}</td><td>${x&&x.status==='pending'?`<button class="btn sm pri w" data-a="inspect" data-id="${x.id}">افحص</button>`:''}</td></tr>`:`<tr><td>${esc(itemName(l.itemId))}</td><td class="num">${num(l.qty,2)} ${esc(itemUnit(l.itemId))}</td><td class="num">${money(l.price)}</td><td class="num">${money(l.qty*l.price)}</td><td>${st}</td><td>${x&&x.status==='pending'?`<button class="btn sm pri w" data-a="inspect" data-id="${x.id}">افحص</button>`:''}</td></tr>`});
   const rejPend=ins.some(x=>(+x.rejected||0)-(+x.returned||0)>0);
-  openDrawer(`إذن استلام ${g.no}`,statusbar([['rec','مستلم'],['qc','تحت الفحص'],['done','مفحوص']],ins.some(x=>x.status==='pending')?'qc':ins.length?'done':'rec',activeDoc(g)&&canEditMod('approve')&&!ins.some(x=>x.status==='done')?`<button class="btn danger" data-a="cancelGrn" data-id="${g.id}">إلغاء الإذن</button>`:'')+cancelRibbon(g)+smartRow([...(g.poId?[sb('purchase','أمر الشراء',esc(g.poNo),'pos',g.poNo,'poFilter:all')]:[]),sb('quality','لوطات منتظرة فحص',ins.filter(x=>x.status==='pending').length,'qa','','qaTab:pending')])+`<div class="kv"><div><small>المورد</small><b>${esc(supName(g.supplierId))}</b></div><div><small>التاريخ</small><b>${g.date}</b></div><div><small>أمر الشراء</small><b>${g.poNo?code(g.poNo):'استلام مباشر'}</b></div><div><small>إذن تسليم المورد</small><b>${esc(g.dn||'—')}</b></div>${g.paperNo?`<div><small>رقم السند الداخلي</small><b>${code(g.paperNo)}</b></div>`:''}<div><small>اللوط</small><b>${code(g.lot)}</b></div>${g.expiry?`<div><small>تاريخ انتهاء الصلاحية</small><b>${daysBetween(today(),g.expiry)<0?chip(g.expiry+' (فاتت)','bad'):daysBetween(today(),g.expiry)<=7?chip(g.expiry,'warn'):g.expiry}</b></div>`:''}<div><small>المستلم</small><b>${esc(g.by||'—')}</b></div></div>
+  openDrawer(`إذن استلام ${g.no}`,statusbar([['rec','مستلم'],['qc','تحت الفحص'],['done','مفحوص']],ins.some(x=>x.status==='pending')?'qc':ins.length?'done':'rec',activeDoc(g)&&!isPosted(g)&&canEditMod('approve')&&!ins.some(x=>x.status==='done')?`<button class="btn danger" data-a="cancelGrn" data-id="${g.id}">إلغاء الإذن</button>`:'')+cancelRibbon(g)+rvBar('grns',g)+smartRow([...(g.poId?[sb('purchase','أمر الشراء',esc(g.poNo),'pos',g.poNo,'poFilter:all')]:[]),sb('quality','لوطات منتظرة فحص',ins.filter(x=>x.status==='pending').length,'qa','','qaTab:pending')])+`<div class="kv"><div><small>المورد</small><b>${esc(supName(g.supplierId))}</b></div><div><small>التاريخ</small><b>${g.date}</b></div><div><small>أمر الشراء</small><b>${g.poNo?code(g.poNo):'استلام مباشر'}</b></div><div><small>إذن تسليم المورد</small><b>${esc(g.dn||'—')}</b></div>${g.paperNo?`<div><small>رقم السند الداخلي</small><b>${code(g.paperNo)}</b></div>`:''}<div><small>اللوط</small><b>${code(g.lot)}</b></div>${g.expiry?`<div><small>تاريخ انتهاء الصلاحية</small><b>${daysBetween(today(),g.expiry)<0?chip(g.expiry+' (فاتت)','bad'):daysBetween(today(),g.expiry)<=7?chip(g.expiry,'warn'):g.expiry}</b></div>`:''}<div><small>المستلم</small><b>${esc(g.by||'—')}</b></div></div>
   <div class="panel">${tbl(hb?['الصنف',['الكمية','num'],'الفحص','']:['الصنف',['الكمية','num'],['سعر الوحدة','num'],['القيمة','num'],'الفحص',''],rows,'—')}</div>
   ${g.notes?`<div class="note"><span>${esc(g.notes)}</span></div>`:''}
   ${histHtml(g)}
@@ -1321,6 +1324,7 @@ function voidForm(col,preset){
     ${area('ملاحظات','notes','')}
   </div>${formActions('سجّل السند لاغي')}</form>`,
   async fd=>{
+    if(closedGuard(fd.get('date')))return false;
     const book=isIss?fd.get('dept'):'',from=String(fd.get('from')||'').trim(),to=String(fd.get('to')||'').trim()||from;
     if(isIss&&!book){toast('اختار الدفتر','bad');return false}
     let nums=[from];
@@ -1339,24 +1343,29 @@ function voidForm(col,preset){
   });
 }
 function openVoidDoc(col,x){
-  openDrawer(`${col==='issues'?'سند صرف':'سند استلام'} لاغي ${paperNo(col,x)}`,ribbon('لاغي','bad')+`<div class="kv">${col==='issues'?`<div><small>الدفتر</small><b>${esc(x.dept||'—')}</b></div>`:''}<div><small>رقم السند</small><b>${code(paperNo(col,x))}</b></div><div><small>التاريخ</small><b>${x.date}</b></div><div><small>السبب</small><b>${esc(VOID_REASON[x.voidReason]||'—')}</b></div><div><small>سجّله</small><b>${whoH(x.createdBy)}</b></div></div>
+  openDrawer(`${col==='issues'?'سند صرف':'سند استلام'} لاغي ${paperNo(col,x)}`,ribbon('لاغي','bad')+rvBar(col,x)+`<div class="kv">${col==='issues'?`<div><small>الدفتر</small><b>${esc(x.dept||'—')}</b></div>`:''}<div><small>رقم السند</small><b>${code(paperNo(col,x))}</b></div><div><small>التاريخ</small><b>${x.date}</b></div><div><small>السبب</small><b>${esc(VOID_REASON[x.voidReason]||'—')}</b></div><div><small>سجّله</small><b>${whoH(x.createdBy)}</b></div></div>
   <p class="hint">السند ده متسجل عشان رقمه ما يبانش ناقص من الدفتر، ومفيهوش أي أصناف ولا أثر على المخزون.</p>
   ${x.notes?`<div class="note"><span>${esc(x.notes)}</span></div>`:''}${histHtml(x)}`);
 }
 // manager-only: cancel an issue entered by mistake - remaining qty goes back to stock through 'cancel' movements
-function cancelIssueForm(id){
+function cancelIssueForm(id,redo){
   const s=byId('issues',id);if(!s||!activeDoc(s))return;const rem=issueRemain(s);
-  openDrawer(`إلغاء إذن ${s.no}`,`<form class="main"><div class="note"><span>الإذن مش هيتمسح: هيفضل ظاهر وعليه «ملغي» والسبب، و${rem?`<b>${num(rem,2)}</b> من الكمية المنصرفة هترجع المخزون بحركة عكسية متسجلة`:'مفيش كمية هترجع (كله اترجع قبل كده بمرتجع)'}.</span></div>
-  <div class="fg">${area('سبب الإلغاء','reason','',{req:true})}</div>${formActions('ألغي الإذن')}</form>`,
+  if(isPosted(s)){toast('الإذن ده اترحّل واتقفل. التصحيح بيبقى بمرتجع صرف أو إذن جديد','bad');return}
+  if(!canEditMod('approve')&&!(redo&&rvOf(s)==='returned'&&canEditMod('issue'))){toast('الإلغاء للمدير بس','bad');return}
+  openDrawer(redo?`إلغاء ${s.no} وإعادة إدخاله`:`إلغاء إذن ${s.no}`,`<form class="main"><div class="note"><span>الإذن مش هيتمسح: هيفضل ظاهر وعليه «ملغي» والسبب، و${rem?`<b>${num(rem,2)}</b> من الكمية المنصرفة هترجع المخزون بحركة عكسية متسجلة`:'مفيش كمية هترجع (كله اترجع قبل كده بمرتجع)'}.${redo?' <b>وبعدها هيفتحلك إذن جديد بنفس البيانات، تصلّح فيه وتحفظ.</b>':''}</span></div>
+  <div class="fg">${area('سبب الإلغاء','reason',redo&&s.rvNote?'تصحيح: '+s.rvNote:'')}</div>${formActions(redo?'ألغي وافتح إذن جديد':'ألغي الإذن')}</form>`,
   async fd=>{const reason=String(fd.get('reason')||'').trim();if(!reason){toast('اكتب سبب الإلغاء','bad');return false}
     const cur=byId('issues',id);if(!cur||!activeDoc(cur))return;
     for(const l of cur.lines||[]){const q=Math.round(Math.max(0,l.qty-(l.returned||0))*1000)/1000;if(q>0)await addMovement(l.itemId,q,'cancel',cur.no,'إلغاء: '+reason,null,{key:cur.no+'-CX-'+l.itemId+'-'+(cur.lines.indexOf(l)),date:today()})}
     await patch('issues',id,{status:'cancelled',cancelReason:reason,cancelledBy:me.id||'',cancelledAt:Date.now()},'إلغاء الإذن: '+reason);toast(`اتلغى الإذن ${cur.no} والكمية رجعت المخزون`);
+    if(redo){const pre={dept:cur.dept,wo:cur.wo,by:cur.by,notes:cur.notes,date:cur.date,lines:(cur.lines||[]).map(l=>({itemId:l.itemId,qty:Math.max(0,l.qty-(l.returned||0))}))};
+      setTimeout(()=>issueForm(null,isBranchIssue(cur)?'branch':undefined,pre),60)}
   });
 }
 // a GRN can only be cancelled while nothing from it entered stock (every inspection still pending); after QC it's a supplier return
 function cancelGrnForm(id){
   const g=byId('grns',id);if(!g||!activeDoc(g))return;const ins=S.inspections.filter(x=>x.grn===g.no);
+  if(isPosted(g)){toast('الإذن ده اترحّل واتقفل','bad');return}
   if(ins.some(x=>x.status==='done')){toast('جزء من الإذن ده اتفحص ودخل المخزون. استخدم «مرتجع لمورد» بدل الإلغاء','bad');return}
   openDrawer(`إلغاء إذن استلام ${g.no}`,`<form class="main"><div class="note"><span>الإذن مش هيتمسح: هيفضل ظاهر وعليه «ملغي». ${ins.length} لوط منتظر فحص هيتلغي${g.poId?'، والكمية هترجع «متبقي» على أمر الشراء':''}. مفيش حاجة كانت دخلت المخزون.</span></div>
   <div class="fg">${area('سبب الإلغاء','reason','',{req:true})}</div>${formActions('ألغي الإذن')}</form>`,
@@ -1367,7 +1376,10 @@ function cancelGrnForm(id){
     await patch('grns',id,{status:'cancelled',cancelReason:reason,cancelledBy:me.id||'',cancelledAt:Date.now()},'إلغاء الإذن: '+reason);toast(`اتلغى إذن الاستلام ${cur.no}`);
   });
 }
-const issueBtns=s=>(issueRemain(s)>0?`<button class="btn" data-a="iretNew" data-id="${s.id}">مرتجع من الإذن ده</button>`:'')+(activeDoc(s)&&canEditMod('approve')?`<button class="btn danger" data-a="cancelIssue" data-id="${s.id}">إلغاء الإذن</button>`:'');
+// posted = locked: no cancel. A voucher the reviewer sent back can be cancelled and re-entered by data entry itself.
+const issueBtns=s=>(issueRemain(s)>0?`<button class="btn" data-a="iretNew" data-id="${s.id}">مرتجع من الإذن ده</button>`:'')+
+  (activeDoc(s)&&!isPosted(s)&&rvOf(s)==='returned'&&canEditMod('issue')?`<button class="btn pri" data-a="issueRedo" data-id="${s.id}">إلغاء وإعادة إدخال</button>`:'')+
+  (activeDoc(s)&&!isPosted(s)&&canEditMod('approve')?`<button class="btn danger" data-a="cancelIssue" data-id="${s.id}">إلغاء الإذن</button>`:'');
 /* ---------- sequence check (تسلسل الأذون): every number in a paper book must be accounted for ---------- */
 // books: each department's issue numbers (the «رقم السند / أمر التشغيل» field), plus the GRN internal numbers as one book
 function seqBooks(){
@@ -1406,6 +1418,91 @@ function renderSeq(){
 }
 const cancelRibbon=x=>x.status==='cancelled'?ribbon('ملغي','bad')+`<div class="note"><span><b>اتلغى:</b> ${esc(x.cancelReason||'')} · ${whoH(x.cancelledBy)} · ${fmtTs(x.cancelledAt)}</span></div>`:'';
 
+/* ---------- review & posting (مسجّل → اتراجع → اترحّل) ----------
+   Mirrors the paper flow the factory already runs (قبل الترحيل / بعد المراجعة / بعد الترحيل):
+   data entry saves the voucher and moves stock right away (so balances stay real), a reviewer checks it against
+   the paper and marks it اتراجع (or sends it back with a note), and the manager posts it (اترحّل): locked for good,
+   and only posted vouchers go into the accounting file. The review right is a per-person flag on the roles row
+   (roles.review), not a role of its own, so a reviewer keeps their normal job role. */
+const RV={entered:['مسجّل','info'],returned:['راجع للتصحيح','bad'],reviewed:['اتراجع','warn'],posted:['اترحّل','ok']};
+const RV_COLS=['issues','grns','rreturns','ireturns'];
+const RV_T={issues:'صرف',grns:'استلام',rreturns:'مرتجع لمورد',ireturns:'مرتجع صرف'};
+const RV_OPEN={issues:'openIssue',grns:'openGrn',rreturns:'openRret',ireturns:'openIret'};
+const rvOf=x=>(x&&x.rv)||'entered';
+const isPosted=x=>rvOf(x)==='posted';
+const isReviewer=uid=>!!((S.roles.find(r=>r.id===uid)||{}).review);
+const canReview=()=>canEditMod('approve')||(canWrite&&isReviewer(me.id))||mode!=='live';
+const canPost=()=>canEditMod('approve');
+const closedThrough=()=>cfg().closedThrough||'';
+// a closed period takes no new voucher dated inside it
+function closedGuard(date){const c=closedThrough();if(c&&String(date||'')<=c){toast(`الفترة لحد ${c} مقفولة. مينفعش تسجّل إذن بتاريخ قبلها، كلّم المدير`,'bad');return true}return false}
+const rvDocs=()=>RV_COLS.flatMap(col=>S[col].filter(x=>x.status!=='cancelled').map(x=>({col,x})));
+const rvParty=(col,x)=>col==='issues'||col==='ireturns'?(x.dept||'—'):x.status==='void'?'—':supName(x.supplierId);
+const rvPaper=(col,x)=>col==='issues'?(x.wo||''):(x.paperNo||(col==='grns'?x.dn:'')||'');
+const rvValue=(col,x)=>col==='rreturns'?(+x.value||0):sum(x.lines||[],l=>l.qty*(col==='grns'?l.price:l.cost));
+function rvBar(col,x){
+  if(!x||x.status==='cancelled')return'';const st=rvOf(x),[l,t]=RV[st];
+  const self=x.reviewedBy&&x.reviewedBy===x.createdBy;
+  const who=st==='posted'?` · اترحّل بواسطة ${whoH(x.postedBy)} ${fmtTs(x.postedAt)}`:st==='reviewed'?` · راجعه ${whoH(x.reviewedBy)} ${fmtTs(x.reviewedAt)}${self?' '+chip('المراجع هو نفس اللي دخّله','warn'):''}`:'';
+  const b=[];
+  if(st==='entered'&&canReview())b.push(`<button class="btn sm pri" data-a="rvSet" data-col="${col}" data-id="${x.id}" data-to="reviewed">اتراجع ✓</button>`);
+  if((st==='entered'||st==='reviewed')&&canPost())b.push(`<button class="btn sm${st==='reviewed'?' pri':''}" data-a="rvSet" data-col="${col}" data-id="${x.id}" data-to="posted">${st==='reviewed'?'اعتمد واترحّل':'اعتمد من غير مراجعة'}</button>`);
+  if((st==='entered'&&canReview())||(st==='reviewed'&&canPost()))b.push(`<button class="btn sm danger" data-a="rvBack" data-col="${col}" data-id="${x.id}">رجّعه للتصحيح</button>`);
+  if(st==='returned'&&(canEditMod(viewOfCol(col))||canReview()))b.push(`<button class="btn sm pri" data-a="rvSet" data-col="${col}" data-id="${x.id}" data-to="entered">اتصلّح، ابعته للمراجعة</button>`);
+  return`<div class="note${st==='returned'?' warn':''}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span>${chip(l,t)}${who}${st==='returned'&&x.rvNote?`<br><b>ملاحظة المراجع:</b> ${esc(x.rvNote)} · ${whoH(x.returnedBy)}`:''}${st==='posted'?'<br><small>الإذن ده اتقفل: مينفعش يتعدّل ولا يتلغي.</small>':''}</span><span class="tags">${b.join('')}</span></div>`;
+}
+const viewOfCol=col=>({issues:'issue',grns:'grn',rreturns:'rret',ireturns:'iret'})[col];
+async function rvSet(col,id,to,note){
+  const x=byId(col,id);if(!x||x.status==='cancelled')return;const from=rvOf(x);if(from==='posted'){toast('الإذن ده اترحّل خلاص','bad');return}
+  if(to==='posted'&&!canPost())return;if(to==='reviewed'&&!canReview())return;
+  if(to==='returned'&&!(from==='reviewed'?canPost():canReview()))return;
+  if(to==='entered'&&!(canEditMod(viewOfCol(col))||canReview()))return;
+  const now=Date.now(),d={rv:to};
+  if(to==='reviewed')Object.assign(d,{reviewedBy:me.id||'',reviewedAt:now});
+  if(to==='posted')Object.assign(d,{postedBy:me.id||'',postedAt:now},from==='entered'?{reviewedBy:x.reviewedBy||'',postSkippedReview:true}:{});
+  if(to==='returned')Object.assign(d,{rvNote:note||'',returnedBy:me.id||'',returnedAt:now});
+  const txt={reviewed:'اتراجع',posted:from==='entered'?'اتعمد واترحّل (من غير مراجعة)':'اتعمد واترحّل',returned:'رجع للتصحيح: '+(note||''),entered:'اتصلّح ورجع للمراجعة'}[to];
+  await patch(col,id,d,txt);
+}
+function rvBackForm(col,id){
+  const x=byId(col,id);if(!x)return;
+  openDrawer(`رجّع ${x.no} للتصحيح`,`<form class="main"><div class="fg">${area('إيه اللي محتاج يتصلّح؟','note','')}</div>${formActions('رجّعه للي دخّله')}</form>`,
+  async fd=>{const n=String(fd.get('note')||'').trim();if(!n){toast('اكتب الملاحظة عشان اللي دخّله يعرف يصلّح إيه','bad');return false}await rvSet(col,id,'returned',n);toast('رجع للتصحيح')});
+}
+function renderAppr(){
+  const tab=ui.apprTab||(canPost()?'reviewed':'entered'),all=rvDocs(),hb=hideBalance();
+  const cnt=k=>all.filter(d=>rvOf(d.x)===k).length;
+  let list=all.filter(d=>rvOf(d.x)===tab);
+  const mth=ui.apprMonth||today().slice(0,7);
+  if(tab==='posted')list=list.filter(d=>ym(d.x.date)===mth);
+  list.sort((a,b)=>String(b.x.date).localeCompare(String(a.x.date))||(b.x.ts||0)-(a.x.ts||0));
+  const groups={};list.forEach(d=>{(groups[d.x.date||'—']=groups[d.x.date||'—']||[]).push(d)});
+  const row=({col,x})=>{const self=x.reviewedBy&&x.reviewedBy===x.createdBy;return`<tr class="click" data-a="${RV_OPEN[col]}" data-id="${x.id}"><td>${chip(RV_T[col],'mute')}${x.status==='void'?' '+chip('سند لاغي','bad'):''}</td><td>${code(x.no)}</td><td class="code">${esc(rvPaper(col,x)||'—')}</td><td>${esc(rvParty(col,x))}</td><td>${x.status==='void'?'—':linesSummary(x.lines)}</td><td class="num">${hb?BAL_HIDE:money(rvValue(col,x))}</td><td>${whoH(x.createdBy)}</td><td>${tab==='returned'?`<span class="sub">${esc(x.rvNote||'')}</span>`:x.reviewedBy?whoH(x.reviewedBy)+(self?' '+chip('نفسه','warn'):''):'—'}</td></tr>`};
+  const bulk=(date,arr)=>{const k=arr.map(d=>d.col+':'+d.x.id).join(',');
+    if(tab==='entered'&&canReview())return`<button class="btn sm pri" data-a="rvBulk" data-to="reviewed" data-k="${esc(k)}">اتراجع الكل (${arr.length})</button>${canPost()?`<button class="btn sm" data-a="rvBulk" data-to="posted" data-k="${esc(k)}">اعتمد الكل من غير مراجعة</button>`:''}`;
+    if(tab==='reviewed'&&canPost())return`<button class="btn sm pri" data-a="rvBulk" data-to="posted" data-k="${esc(k)}">اعتمد واترحّل الكل (${arr.length})</button>`;return''};
+  const sec=Object.entries(groups).map(([date,arr])=>`<section class="panel"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px"><h3 class="sec" style="margin:0">${date} <small class="sub">${arr.length} إذن${hb?'':' · '+money(sum(arr,d=>rvValue(d.col,d.x)))}</small></h3><span class="tags">${bulk(date,arr)}</span></div>${tbl(['النوع','رقم الإذن','رقم السند','الجهة / المورد','الأصناف',['القيمة','num'],'دخّله',tab==='returned'?'الملاحظة':'راجعه'],arr.map(row),'')}</section>`).join('');
+  const months=[...new Set([today().slice(0,7),mth,...all.filter(d=>isPosted(d.x)).map(d=>ym(d.x.date))])].sort().reverse().slice(0,12);
+  const tools=tab==='posted'?`<select class="search" style="width:auto" data-k="apprMonth" aria-label="الشهر">${months.map(m=>`<option value="${m}"${m===mth?' selected':''}>${m}</option>`).join('')}</select>${canPost()?`<button class="btn w" data-a="rvExport" data-m="${mth}">ملف الحسابات (Excel)</button>`:''}`:'';
+  const close=canPost()?`<section class="panel"><div class="pbody" style="padding:12px 16px;display:flex;gap:10px;align-items:end;flex-wrap:wrap"><div><b>قفل الفترة</b><p class="sub" style="margin:4px 0 0">${closedThrough()?`مقفولة لحد <b class="code">${closedThrough()}</b>. محدش يقدر يسجّل إذن بتاريخ قبله.`:'مفيش فترة مقفولة لسه.'}</p></div><label class="f"><span>اقفل لحد تاريخ</span><input type="date" id="closeDate" value="${esc(closedThrough()||'')}"></label><button class="btn" data-a="rvClose">اقفل</button></div></section>`:'';
+  return head('مراجعة واعتماد الأذون','الإذن بيتسجّل ويحرّك المخزون على طول، وبعدين المراجع يقارنه بالسند الورقي، والمدير يعتمده فيترحّل ويتقفل.',tools)+
+  `<div>${seg('apprTab',[['entered',`للمراجعة (${cnt('entered')})`],['returned',`راجعة للتصحيح (${cnt('returned')})`],['reviewed',`للاعتماد (${cnt('reviewed')})`],['posted','اترحّلت']])}</div>`+
+  (sec||`<section class="panel"><div class="empty"><b>${tab==='posted'?'مفيش أذون اترحّلت في الشهر ده':'مفيش حاجة هنا دلوقتي'}</b></div></section>`)+(tab==='posted'||tab==='reviewed'?close:'');
+}
+async function rvExport(m){
+  const docs=rvDocs().filter(d=>isPosted(d.x)&&ym(d.x.date)===m&&d.x.status!=='void');if(!docs.length){toast('مفيش أذون مرحّلة في الشهر ده','bad');return}
+  const X=await loadXLSX(),wb=X.utils.book_new();wb.Workbook={Views:[{RTL:true}]};
+  const N='#,##0.00',rows=[];let r=1;
+  docs.sort((a,b)=>String(a.x.date).localeCompare(String(b.x.date))).forEach(({col,x})=>(x.lines||[]).forEach(l=>{r++;const u=col==='grns'||col==='rreturns'?(+l.price||0):(+l.cost||0);
+    rows.push([RV_T[col],x.no,x.date,rvPaper(col,x),rvParty(col,x),(byId('items',l.itemId)||{}).sku||'',itemName(l.itemId),{t:'n',v:+l.qty||0,z:N},itemUnit(l.itemId),{t:'n',v:u,z:N},{t:'n',f:`H${r}*J${r}`,v:Math.round((+l.qty||0)*u*100)/100,z:N},uLabel(x.postedBy),fmtTs(x.postedAt)])}));
+  const ws=X.utils.aoa_to_sheet([['النوع','رقم الإذن','التاريخ','رقم السند','الجهة / المورد','كود الصنف','الصنف','الكمية','الوحدة','سعر/تكلفة الوحدة','القيمة','اترحّل بواسطة','وقت الترحيل'],...rows]);
+  ws['!cols']=[12,16,11,12,22,10,30,10,8,14,14,16,16].map(w=>({wch:w}));X.utils.book_append_sheet(wb,ws,'الأذون المرحّلة');
+  const last=Math.max(2,r),types=Object.values(RV_T);
+  const sm=X.utils.aoa_to_sheet([['ملف الحسابات · أذون شهر '+m],[],['النوع','القيمة'],...types.map(t=>[t,{t:'n',f:`SUMIF('الأذون المرحّلة'!A2:A${last},"${t}",'الأذون المرحّلة'!K2:K${last})`,v:Math.round(sum(docs.filter(d=>RV_T[d.col]===t),d=>rvValue(d.col,d.x))*100)/100,z:N}])]);
+  sm['!cols']=[{wch:22},{wch:16}];X.utils.book_append_sheet(wb,sm,'ملخص');
+  await saveXlsx(X,wb,`ملف الحسابات ${m}.xlsx`);
+}
+
 /* ---------- goods issue ---------- */
 const issueRemain=s=>activeDoc(s)?sum(s.lines||[],l=>Math.max(0,l.qty-(l.returned||0))):0;
 const ISSUE_K={branch:['فروع','فرع'],owner:['ملاك','ملاك'],ops:['إنتاجي وخدمي','إنتاج/خدمة']};
@@ -1430,31 +1527,33 @@ function renderIssue(){
   (hb?'':`<div class="kpis"><div class="kpi"><small>أذون صرف الشهر ده</small><b>${thisM.length}</b><span>${money(sum(thisM,s=>sum(s.lines||[],l=>l.qty*l.cost)))}</span></div>${Object.entries(byDept).sort((a,b)=>b[1]-a[1]).slice(0,3).map(([d,v])=>`<div class="kpi"><small>${esc(d)}${issueKindGrp(d)==='branch'?' (فرع)':''}</small><b>${money(v)}</b><span>تكلفة منصرفة الشهر ده</span></div>`).join('')}${brM.length?`<div class="kpi"><small>تسليم الفروع الشهر ده (بسعر البيع)</small><b>${money(brSale)}</b><span>${seeMargin()?`الهامش ${money(brSale-brCost)}${brSale?` · ${num((brSale-brCost)/brSale*100,1)}%`:''}`:`${brM.length} إذن تسليم`}</span></div>`:''}</div>`)+
   `<section class="panel">${gtbl(['رقم الإذن','التاريخ','الجهة','أمر التشغيل','الأصناف',['التكلفة','num'],['بسعر البيع','num'],'مرتجع','بواسطة'],list,row,S.issues.length?'مفيش نتايج للبحث ده.':'<b>مفيش أذون صرف لسه</b>اصرف خامات لأمر تشغيل من هنا أو من المخزون.',hb?()=>BAL_HIDE:undefined)}</section>`;
 }
-function issueForm(itemId,kind){
+function issueForm(itemId,kind,pre){
   if(!S.items.length){toast('أضف صنف الأول','bad');return}
+  pre=pre||{};
   const isBranch=kind==='branch',depts=isBranch?deptNamesByKind('branch'):deptNames();
   if(isBranch&&!depts.length){toast('مفيش فروع متسجلة لسه. عرّفها من شاشة «الأقسام»','bad');return}
   const deptList=(isBranch?S.depts.filter(d=>d.active!=='no'&&d.kind==='branch'):S.depts.filter(d=>d.active!=='no'&&d.kind!=='branch')).sort((a,b)=>String(a.code).localeCompare(String(b.code)));
   let dupAck='';
-  const deptField=deptList.length?sel(isBranch?'الفرع المستلم':'الجهة المستلمة','dept',[['','اختار'],...deptList.map(d=>[d.name,`${d.name} (${(DEPT_K[d.kind]||DEPT_K.prod)[0]})`])],'',{full:true,req:true}):fld(isBranch?'الفرع المستلم':'الجهة المستلمة','dept',{value:isBranch?'':'الإنتاج',req:true,attrs:'list="depts"'});
+  const deptField=deptList.length?sel(isBranch?'الفرع المستلم':'الجهة المستلمة','dept',[['','اختار'],...deptList.map(d=>[d.name,`${d.name} (${(DEPT_K[d.kind]||DEPT_K.prod)[0]})`])],pre.dept||'',{full:true,req:true}):fld(isBranch?'الفرع المستلم':'الجهة المستلمة','dept',{value:pre.dept||(isBranch?'':'الإنتاج'),req:true,attrs:'list="depts"'});
   openDrawer(isBranch?'تسليم لفرع':'إذن صرف جديد',`<form class="main"><div class="fg">
     ${deptField}
     ${sel('المخزن','whId',whOpts(),'',{full:true})}
-    ${fld(isBranch?'تاريخ التسليم':'تاريخ الصرف','date',{type:'date',value:today(),req:true})}
-    ${isBranch?'':fld('رقم السند الورقي / أمر التشغيل','wo',{attrs:'dir="ltr" placeholder="WO-..."',hint:'رقم السند من الدفتر، عشان تسلسل الأذون يتراجع'})}
-    ${fld(isBranch?'اسم المستلم في الفرع':'اسم المستلم','by',{})}
+    ${fld(isBranch?'تاريخ التسليم':'تاريخ الصرف','date',{type:'date',value:pre.date||today(),req:true})}
+    ${isBranch?'':fld('رقم السند الورقي / أمر التشغيل','wo',{value:pre.wo||'',attrs:'dir="ltr" placeholder="WO-..."',hint:'رقم السند من الدفتر، عشان تسلسل الأذون يتراجع'})}
+    ${fld(isBranch?'اسم المستلم في الفرع':'اسم المستلم','by',{value:pre.by||''})}
   </div>${deptList.length?'':`<datalist id="depts">${depts.map(d=>`<option value="${esc(d)}">`).join('')}</datalist>`}
-  <h3 class="sec">الأصناف</h3>${linesBlock([{itemId}],{np:true})}
+  <h3 class="sec">الأصناف</h3>${linesBlock(pre.lines&&pre.lines.length?pre.lines:[{itemId}],{np:true})}
   <div id="avail" class="f"><small></small></div>
-  <div class="fg">${area('ملاحظات','notes','')}</div>
+  <div class="fg">${area('ملاحظات','notes',pre.notes||'')}</div>
   ${formActions(isBranch?'سلّم للفرع واخصم من المخزون':'اصرف واخصم من المخزون')}</form>`,
   async fd=>{
     const lines=readLines(fd,true);if(!lines.length){toast(noLinesMsg(fd),'bad');return false}
+    if(closedGuard(fd.get('date')))return false;
     const retry=!!drawerNos.ISS,need=aggregate(lines),short=stockShort(need);if(short.length&&!retry){toast('الرصيد مش كفاية: '+short.join('، '),'bad');return false}
     // same paper number already used in this book: warn once (could be a double entry); a second press goes through
-    // (legit when one paper voucher is entered as two system vouchers)
+    // (legit when one paper voucher is entered as two system vouchers). A cancelled voucher doesn't count (re-entry).
     {const d0=fd.get('dept').trim(),w0=(fd.get('wo')||'').trim(),k0=d0+'|'+w0;
-     if(w0&&!retry&&dupAck!==k0){const u=paperUsers('issues',d0,w0);if(u.length){dupAck=k0;toast(`⚠ رقم السند ${w0} متسجل قبل كده في ${u.map(x=>x.no+(x.status?' ('+DOC_ST[x.status][0]+')':'')).join('، ')}. لو ده جزء تاني من نفس السند دوس الحفظ تاني، ولو مكرر متحفظش`,'bad');return false}}}
+     if(w0&&!retry&&dupAck!==k0){const u=paperUsers('issues',d0,w0).filter(x=>x.status!=='cancelled');if(u.length){dupAck=k0;toast(`⚠ رقم السند ${w0} متسجل قبل كده في ${u.map(x=>x.no+(x.status?' ('+DOC_ST[x.status][0]+')':'')).join('، ')}. لو ده جزء تاني من نفس السند دوس الحفظ تاني، ولو مكرر متحفظش`,'bad');return false}}}
     const no=formNo('ISS'),dept=fd.get('dept').trim(),wo=(fd.get('wo')||'').trim();
     const deptRec=S.depts.find(x=>x.name===dept&&x.active!=='no');
     if(S.depts.length&&!deptRec){toast(`"${dept}" مش قسم أو فرع مسجل. اختاره من القايمة، أو سجّله الأول من شاشة «الأقسام والفروع»`,'bad');return false}
@@ -1475,7 +1574,7 @@ function openIssue(id){
   const s=byId('issues',id);if(!s)return;const hb=hideBalance();
   if(s.status==='void')return openVoidDoc('issues',s);
   if(isBranchIssue(s)&&!hb)return openBranchIssue(s);
-  openDrawer(`إذن صرف ${s.no}`,statusbar([['done','مصروف'],['ret','عليه مرتجع']],sum(s.lines||[],l=>l.returned||0)>0?'ret':'done',issueBtns(s))+cancelRibbon(s)+`<div class="kv"><div><small>الجهة</small><b>${esc(s.dept)}</b></div><div><small>التاريخ</small><b>${s.date}</b></div><div><small>أمر التشغيل</small><b>${s.wo?code(s.wo):'—'}</b></div><div><small>المستلم</small><b>${esc(s.by||'—')}</b></div>${hb?'':`<div><small>التكلفة</small><b>${money(sum(s.lines||[],l=>l.qty*l.cost))}</b></div>`}</div>
+  openDrawer(`إذن صرف ${s.no}`,statusbar([['done','مصروف'],['ret','عليه مرتجع']],sum(s.lines||[],l=>l.returned||0)>0?'ret':'done',issueBtns(s))+cancelRibbon(s)+rvBar('issues',s)+`<div class="kv"><div><small>الجهة</small><b>${esc(s.dept)}</b></div><div><small>التاريخ</small><b>${s.date}</b></div><div><small>أمر التشغيل</small><b>${s.wo?code(s.wo):'—'}</b></div><div><small>المستلم</small><b>${esc(s.by||'—')}</b></div>${hb?'':`<div><small>التكلفة</small><b>${money(sum(s.lines||[],l=>l.qty*l.cost))}</b></div>`}</div>
   <div class="panel">${tbl(hb?['الصنف',['المنصرف','num'],['المرتجع','num']]:['الصنف',['المنصرف','num'],['المرتجع','num'],['تكلفة الوحدة','num'],['القيمة','num']],(s.lines||[]).map(l=>hb?`<tr><td>${esc(itemName(l.itemId))}</td><td class="num">${num(l.qty,2)} ${esc(itemUnit(l.itemId))}</td><td class="num">${num(l.returned||0,2)}</td></tr>`:`<tr><td>${esc(itemName(l.itemId))}</td><td class="num">${num(l.qty,2)} ${esc(itemUnit(l.itemId))}</td><td class="num">${num(l.returned||0,2)}</td><td class="num">${money(l.cost)}</td><td class="num">${money(l.qty*l.cost)}</td></tr>`),'—')}</div>
   ${s.notes?`<div class="note"><span>${esc(s.notes)}</span></div>`:''}
   ${histHtml(s)}`);
@@ -1487,7 +1586,7 @@ function openBranchIssue(s){
   const legacy=L.some(l=>l.price==null),noPrice=L.filter(l=>!linePrice(l)).length;
   const heads=['الصنف',['المسلّم','num'],['المرتجع','num'],['تكلفة الوحدة','num'],['سعر البيع','num'],['القيمة بسعر البيع','num'],...(mg?[['الهامش','num']]:[])];
   const rows=L.map(l=>{const p=linePrice(l);return`<tr><td>${esc(itemName(l.itemId))}</td><td class="num">${num(l.qty,2)} ${esc(itemUnit(l.itemId))}</td><td class="num">${num(l.returned||0,2)}</td><td class="num">${money(l.cost)}</td><td class="num">${p?money(p):chip('ملوش سعر','warn')}</td><td class="num">${money(l.qty*p)}</td>${mg?`<td class="num" style="color:var(--${l.qty*(p-l.cost)<0?'bad':'ok'})">${p?money(l.qty*(p-l.cost)):'—'}</td>`:''}</tr>`});
-  openDrawer(`تسليم لفرع ${s.no}`,statusbar([['done','مسلّم'],['ret','عليه مرتجع']],sum(L,l=>l.returned||0)>0?'ret':'done',issueBtns(s))+cancelRibbon(s)+
+  openDrawer(`تسليم لفرع ${s.no}`,statusbar([['done','مسلّم'],['ret','عليه مرتجع']],sum(L,l=>l.returned||0)>0?'ret':'done',issueBtns(s))+cancelRibbon(s)+rvBar('issues',s)+
   `<div class="kv"><div><small>الفرع</small><b>${esc(s.dept)}</b></div><div><small>التاريخ</small><b>${s.date}</b></div><div><small>المستلم</small><b>${esc(s.by||'—')}</b></div><div><small>القيمة بالتكلفة</small><b>${money(cost)}</b></div><div><small>القيمة بسعر البيع</small><b>${money(sale)}</b></div>${mg?`<div><small>الهامش</small><b style="color:var(--${sale-cost<0?'bad':'ok'})">${money(sale-cost)}${sale?` · ${num((sale-cost)/sale*100,1)}%`:''}</b></div>`:''}</div>
   ${legacy?'<div class="hint t-info">الإذن ده اتعمل قبل ما سعر البيع يتضاف، فبيتحسب بسعر البيع الحالي للصنف.</div>':''}
   ${noPrice?`<div class="hint t-warn">${noPrice} صنف في الإذن ده ملوش سعر بيع، فقيمته بسعر البيع محسوبة صفر. حدّد السعر من بطاقة الصنف.</div>`:''}
@@ -1521,6 +1620,7 @@ function ireturnForm(issueId){
   <div class="fg">${area('ملاحظات','notes','')}</div>
   ${formActions('سجّل المرتجع')}</form>`,
   async fd=>{
+    if(closedGuard(fd.get('date')))return false;
     const sid=fd.get('issueId'),cond=fd.get('condition');let lines=[],issueNo='';
     if(sid){const s=byId('issues',sid);issueNo=s.no;const L=clone(s.lines||[]);L.forEach((l,i)=>{const q=Math.min(Math.max(0,l.qty-(l.returned||0)),+fd.get('ir_'+i)||0);if(q<=0)return;l.returned=(l.returned||0)+q;lines.push(Object.assign({itemId:l.itemId,qty:q,cost:l.cost},l.price!=null?{price:l.price}:{}))});
       if(!lines.length){toast('اكتب كمية مرتجعة لصنف واحد على الأقل','bad');return false}await patch('issues',sid,{lines:L},'مرتجع صرف')}
@@ -1540,7 +1640,7 @@ function ireturnForm(issueId){
 }
 function openIret(id){
   const r=byId('ireturns',id);if(!r)return;
-  openDrawer(`مرتجع صرف ${r.no}`,`<div class="kv"><div><small>الجهة</small><b>${esc(r.dept||'—')}</b></div><div><small>التاريخ</small><b>${r.date}</b></div><div><small>إذن الصرف</small><b>${r.issueNo?code(r.issueNo):'—'}</b></div><div><small>السبب</small><b>${IR_REASON[r.reason]||'—'}</b></div><div><small>الحالة</small><b>${r.condition==='good'?chip('سليم: رجع المخزون','ok'):chip('تالف','bad')}</b></div>${r.paperNo?`<div><small>رقم السند الورقي</small><b>${esc(r.paperNo)}</b></div>`:''}</div>
+  openDrawer(`مرتجع صرف ${r.no}`,rvBar('ireturns',r)+`<div class="kv"><div><small>الجهة</small><b>${esc(r.dept||'—')}</b></div><div><small>التاريخ</small><b>${r.date}</b></div><div><small>إذن الصرف</small><b>${r.issueNo?code(r.issueNo):'—'}</b></div><div><small>السبب</small><b>${IR_REASON[r.reason]||'—'}</b></div><div><small>الحالة</small><b>${r.condition==='good'?chip('سليم: رجع المخزون','ok'):chip('تالف','bad')}</b></div>${r.paperNo?`<div><small>رقم السند الورقي</small><b>${esc(r.paperNo)}</b></div>`:''}</div>
   <div class="panel">${tbl(['الصنف',['الكمية','num'],['تكلفة الوحدة','num'],['القيمة','num']],(r.lines||[]).map(l=>`<tr><td>${esc(itemName(l.itemId))}</td><td class="num">${num(l.qty,2)} ${esc(itemUnit(l.itemId))}</td><td class="num">${money(l.cost)}</td><td class="num">${money(l.qty*l.cost)}</td></tr>`),'—')}</div>
   ${r.notes?`<div class="note"><span>${esc(r.notes)}</span></div>`:''}
   ${histHtml(r)}
@@ -1577,6 +1677,7 @@ function rreturnForm(supId){
   ${formActions('سجّل المرتجع')}</form>`,
   async fd=>{
     const sid=fd.get('supplierId');if(!sid){toast('اختار المورد','bad');return false}
+    if(closedGuard(fd.get('date')))return false;
     const lines=[],insUpd=[],insCancel=[];
     pendingRej(sid).forEach(x=>{const rem=x.rejected-(x.returned||0);const q=Math.min(rem,Math.max(0,+fd.get('rj_'+x.id)||0));if(q<=0)return;lines.push({itemId:x.itemId,qty:q,price:+x.price||+(byId('items',x.itemId)||{}).cost||0,src:'rejected',insId:x.id,lot:x.lot,ncr:x.ncr||''});insUpd.push([x.id,(+x.returned||0)+q])});
     pendingPreQc(sid).forEach(x=>{if(!fd.get('pq_'+x.id))return;lines.push({itemId:x.itemId,qty:+x.qty||0,price:+x.price||0,src:'pending',insId:x.id,lot:x.lot,grn:x.grn});insCancel.push(x.id)});
@@ -1621,7 +1722,7 @@ function rreturnForm(supId){
 }
 function openRret(id){
   const r=byId('rreturns',id);if(!r)return;const[l,t]=RR_ST[r.status]||RR_ST.sent;
-  openDrawer(`مرتجع ${r.no}`,statusbar([['sent','اتبعت للمورد'],['credited','إشعار خصم']],r.status==='credited'?'credited':'sent')+`<div class="kv"><div><small>المورد</small><b>${esc(supName(r.supplierId))}</b></div><div><small>التاريخ</small><b>${r.date}</b></div><div><small>السبب</small><b>${RR_REASON[r.reason]||'—'}</b></div><div><small>القيمة</small><b>${money(r.value)}</b></div><div><small>الحالة</small><b>${chip(l,t)}</b></div>${r.creditNo?`<div><small>إشعار الخصم</small><b>${code(r.creditNo)}</b></div>`:''}${r.grnNo?`<div><small>إذن الاستلام</small><b>${code(r.grnNo)}</b></div>`:''}${r.paperNo?`<div><small>رقم السند الورقي</small><b>${esc(r.paperNo)}</b></div>`:''}</div>
+  openDrawer(`مرتجع ${r.no}`,statusbar([['sent','اتبعت للمورد'],['credited','إشعار خصم']],r.status==='credited'?'credited':'sent')+rvBar('rreturns',r)+`<div class="kv"><div><small>المورد</small><b>${esc(supName(r.supplierId))}</b></div><div><small>التاريخ</small><b>${r.date}</b></div><div><small>السبب</small><b>${RR_REASON[r.reason]||'—'}</b></div><div><small>القيمة</small><b>${money(r.value)}</b></div><div><small>الحالة</small><b>${chip(l,t)}</b></div>${r.creditNo?`<div><small>إشعار الخصم</small><b>${code(r.creditNo)}</b></div>`:''}${r.grnNo?`<div><small>إذن الاستلام</small><b>${code(r.grnNo)}</b></div>`:''}${r.paperNo?`<div><small>رقم السند الورقي</small><b>${esc(r.paperNo)}</b></div>`:''}</div>
   <div class="panel">${tbl(['الصنف','المصدر',['الكمية','num'],['قيمة الوحدة','num'],['القيمة','num']],(r.lines||[]).map(x=>`<tr><td>${esc(itemName(x.itemId))}${x.lot?`<span class="sub code">${esc(x.lot)}</span>`:''}</td><td>${x.src==='rejected'?chip('مرفوض في الفحص','warn'):x.src==='pending'?chip('استلام غلط، ملغي قبل الفحص','mute'):chip('من المخزون','info')}</td><td class="num">${num(x.qty,2)} ${esc(itemUnit(x.itemId))}</td><td class="num">${money(x.price)}</td><td class="num">${money(x.qty*x.price)}</td></tr>`),'—')}</div>
   ${r.notes?`<div class="note"><span>${esc(r.notes)}</span></div>`:''}
   ${histHtml(r)}
@@ -2938,7 +3039,14 @@ const ACT={
   receive:d=>grnForm(d.id),inspect:d=>inspectForm(d.id),
   grnNew:()=>grnForm(),openGrn:d=>openGrn(d.id),
   voidIssue:d=>voidForm('issues',d.book?{book:d.book,from:d.from,to:d.to}:null),voidGrn:d=>voidForm('grns',d.from?{from:d.from,to:d.to}:null),
-  cancelIssue:d=>cancelIssueForm(d.id),cancelGrn:d=>cancelGrnForm(d.id),
+  cancelIssue:d=>cancelIssueForm(d.id),cancelGrn:d=>cancelGrnForm(d.id),issueRedo:d=>cancelIssueForm(d.id,true),
+  rvSet:(d,b)=>run(async()=>{b.disabled=true;await rvSet(d.col,d.id,d.to);toast(RV[d.to][0]);if(b.closest('#dBody'))ACT[RV_OPEN[d.col]]({id:d.id})}),
+  rvBack:d=>rvBackForm(d.col,d.id),
+  rvBulk:(d,b)=>arm(b,()=>run(async()=>{b.disabled=true;const ks=String(d.k||'').split(',').filter(Boolean);let n=0;for(const k of ks){const[col,id]=k.split(':');const x=byId(col,id);if(!x||isPosted(x))continue;if(d.to==='reviewed'&&rvOf(x)!=='entered')continue;await rvSet(col,id,d.to);n++}toast(`${RV[d.to][0]}: ${n} إذن`)})),
+  rvExport:(d,b)=>run(async()=>{b.disabled=true;try{await rvExport(d.m)}finally{b.disabled=false}}),
+  rvClose:(d,b)=>arm(b,()=>run(async()=>{const v=($('#closeDate')||{}).value;if(!v){toast('اختار التاريخ','bad');return}
+    const open=rvDocs().filter(x=>!isPosted(x.x)&&String(x.x.date||'')<=v);if(open.length){toast(`فيه ${open.length} إذن بتاريخ لحد ${v} لسه ما اترحّلش. اعتمدهم الأول`,'bad');return}
+    const c=byId('settings','main');await put('settings','main',Object.assign({},c?strip(c):{},{closedThrough:v}),'قفل الفترة لحد '+v);toast('اتقفلت الفترة لحد '+v)})),
   issueNew:d=>issueForm(d.id),issueBranch:d=>issueForm(d.id,'branch'),openIssue:d=>openIssue(d.id),editSale:d=>saleForm(d.branch,d.month),
   iretNew:d=>ireturnForm(d.id),openIret:d=>openIret(d.id),
   rretNew:d=>rreturnForm(d.id),openRret:d=>openRret(d.id),
@@ -2957,7 +3065,7 @@ const ACT={
 function arm(b,fn){if(b.dataset.armed){delete b.dataset.armed;fn();return}const t=b.textContent;b.dataset.armed='1';b.textContent='اضغط تاني للتأكيد';setTimeout(()=>{if(b.isConnected&&b.dataset.armed){delete b.dataset.armed;b.textContent=t}},3500)}
 // action -> module it belongs to; ':view' opens a record (read allowed if the module is visible)
 const ACT_MOD={toggleItem:'inv',roNew:'approve',roApply:'approve',roReject:'approve',addSupplier:'suppliers',editSupplier:'suppliers:view',autoCodeSup:'suppliers',xlImportSup:'suppliers',xlImportItems:'inv',addWh:'wh',editWh:'wh:view',seedWh:'wh',addDept:'dept',editDept:'dept:view',seedDept:'dept',addItem:'inv',editItem:'inv:view',move:'inv',addRfq:'rfqs',rfqFromItem:'rfqs',openRfq:'rfqs:view',award:'rfqs',setFx:'rfqs',delQuote:'rfqs',cancelRfq:'rfqs',paste:'rfqs',invite:'rfqs',copyInvite:'rfqs',
-  addPo:'pos',openPo:'pos:view',editPo:'pos',sendPo:'pos',cancelPo:'pos',approvePo:'approve',rejectPo:'approve',receive:'grn',grnNew:'grn',openGrn:'grn:view',inspect:'qa',issueNew:'issue',issueBranch:'issue',openIssue:'issue:view',voidIssue:'issue',voidGrn:'grn',cancelIssue:'approve',cancelGrn:'approve',editSale:'sales:view',
+  addPo:'pos',openPo:'pos:view',editPo:'pos',sendPo:'pos',cancelPo:'pos',approvePo:'approve',rejectPo:'approve',receive:'grn',grnNew:'grn',openGrn:'grn:view',inspect:'qa',issueNew:'issue',issueBranch:'issue',openIssue:'issue:view',voidIssue:'issue',voidGrn:'grn',cancelIssue:'approve',cancelGrn:'approve',issueRedo:'issue',rvClose:'approve',rvExport:'approve',editSale:'sales:view',
   iretNew:'iret',openIret:'iret:view',rretNew:'rret',openRret:'rret:view',custodyNew:'custody',openCustody:'custody:view',custodySettle:'custody',addShip:'ship',editShip:'ship',shipNext:'ship',openShip:'ship:view',settings:'admin',clearSample:'admin',wipeDemo:'admin',toggleMaintenance:'admin',setRole:'admin',delRole:'admin',addRole:'admin',dismissReq:'admin',approveDevice:'admin',exportXlsx:'reports',copyReport:'reports:view',openLedger:'inv:view',exportLedger:'reports',addCount:'count',openCount:'count:view',saveCount:'count',postCount:'count',cancelCount:'count',exportCountXlsx:'count:view',applyRevalPct:'reval',postReval:'reval',openReval:'reval:view',exportRevalXlsx:'reval:view',openBill:'bills:view',paySupplier:'payments',advancePayment:'payments',openPayment:'payments:view',openSupplierLedger:'bills:view',openingBalance:'bills',exportOpeningXlsx:'bills'};
 const COL_MOD={suppliers:'suppliers',items:'inv',pos:'pos',shipments:'ship',warehouses:'wh',depts:'dept'};
 const actAllowed=(name,d)=>{let spec=name==='del'?COL_MOD[d.col]:ACT_MOD[name];if(!spec)return true;const[m,v]=spec.split(':');return v==='view'?(canSee(m)||canEditMod(m)):canEditMod(m)};
@@ -2973,6 +3081,7 @@ document.addEventListener('toggle',e=>{const d=e.target;if(d.classList&&d.classL
 document.addEventListener('click',e=>{if(!ui.msOpen||e.target.closest('.o-ms'))return;ui.msOpen='';document.querySelectorAll('details.o-ms[open]').forEach(d=>d.open=false)});
 document.addEventListener('change',e=>{const t=e.target;if(t.tagName==='SELECT'&&t.dataset.k&&t.closest('#view')){ui[t.dataset.k]=t.value;if(t.dataset.k==='invWh')ui.invCat='';render()}else if(t.type==='checkbox'&&t.dataset.k&&t.closest('#view')){ui[t.dataset.k]=t.checked?'1':'';render()}});
 document.addEventListener('focusin',e=>{if(e.target.id==='userSearch'&&!e.target.value)userSearch('')});
+document.addEventListener('change',e=>{const t=e.target;if(!t.dataset||!t.dataset.reviewFor||!t.closest('#view'))return;const id=t.dataset.reviewFor,r=S.roles.find(x=>x.id===id);if(!r)return;if(!canEditMod('admin')){toast('مش ضمن صلاحياتك','bad');t.checked=!t.checked;return}run(async()=>{await patch('roles',id,{review:t.checked},t.checked?'بقى مراجع أذون':'اتشالت منه مراجعة الأذون');toast(t.checked?'بقى مراجع أذون':'اتشالت صلاحية المراجعة')})});
 document.addEventListener('change',e=>{const t=e.target;if(!t.dataset||!t.dataset.roleFor||!t.closest('#view'))return;const id=t.dataset.roleFor;if(!S.roles.some(r=>r.id===id))return;if(!canEditMod('admin')){toast('مش ضمن صلاحياتك','bad');return}run(async()=>{await patch('roles',id,{role:t.value},'تغيير الدور إلى '+effRole(t.value).t);toast('اتغيّر الدور')})});
 document.addEventListener('change',e=>{const t=e.target;if(t.name!=='li_item_q')return;const row=t.closest('.line');if(!row)return;const it=itemByLoose(t.value),hid=row.querySelector('[name=li_item]');if(it&&t.value!==itemLabel(it))t.value=itemLabel(it);if(hid)hid.value=it?it.id:'';t.style.borderColor=t.value.trim()&&!it?'var(--bad)':'';t.title=t.value.trim()&&!it?'اختار الصنف من القايمة اللي بتظهر تحت الخانة':'';if(t.closest('form.ship'))return;const pin=row.querySelector('[name=li_price]');if(pin&&it)pin.value=it.cost||'';const f=t.closest('form');const exp=f&&f.querySelector('[name=expiry]');if(exp&&!exp.value&&it&&+it.shelfLifeDays>0)exp.value=addDays(f.date&&f.date.value||today(),it.shelfLifeDays)},true);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#drawer').hidden)closeDrawer();else if((e.key==='Enter'||e.key===' ')&&e.target.matches&&e.target.matches('article[data-a],tr[data-a][tabindex]')){e.preventDefault();e.target.click()}});
