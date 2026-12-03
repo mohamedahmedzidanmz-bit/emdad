@@ -579,7 +579,7 @@ const RFQ_ST={open:['مفتوح','info'],awarded:['تمت الترسية','ok'],
 const QC_D={accept:['مقبول','ok'],conditional:['قبول مشروط','warn'],reject:['مرفوض','bad']};
 const SHIP_FLOW=['prep','shipped','transit','delivered'];
 const SHIP_ST={prep:['تجهيز','mute'],shipped:['تم الشحن','info'],transit:['في الطريق','warn'],delivered:['تم التسليم','ok'],cancelled:['ملغي','bad']};
-const MV_T={receipt:'استلام بعد الفحص',issue:'صرف',adjust:'تسوية جرد',ship:'شحن لعميل',manual:'إضافة يدوية',open:'رصيد افتتاحي',rreturn:'مرتجع لمورد',ireturn:'مرتجع من صرف',custodyOut:'تسليم عهدة',custodyRet:'ارتجاع عهدة',cancel:'إلغاء إذن (حركة عكسية)'};
+const MV_T={receipt:'استلام بعد الفحص',issue:'صرف',adjust:'تسوية جرد',ship:'شحن لعميل',manual:'إضافة يدوية',open:'رصيد افتتاحي',rreturn:'مرتجع لمورد',ireturn:'مرتجع من صرف',custodyOut:'تسليم عهدة',custodyRet:'ارتجاع عهدة',cancel:'إلغاء إذن (حركة عكسية)',issueEdit:'تعديل إذن صرف (الفرق)',grnEdit:'تعديل إذن استلام (الفرق)'};
 const DEPTS=['الإنتاج','الصيانة','التعبئة والتغليف','الجودة','المخازن','الإدارة'];
 // departments come from the الأقسام screen once defined; until then the old fixed list
 const deptNames=()=>{const a=S.depts.filter(d=>d.active!=='no').sort((x,y)=>String(x.code).localeCompare(String(y.code))).map(d=>d.name);return a.length?a:DEPTS};
@@ -1378,7 +1378,6 @@ function cancelGrnForm(id){
 }
 // posted = locked: no cancel. A voucher the reviewer sent back can be cancelled and re-entered by data entry itself.
 const issueBtns=s=>(issueRemain(s)>0?`<button class="btn" data-a="iretNew" data-id="${s.id}">مرتجع من الإذن ده</button>`:'')+
-  (activeDoc(s)&&!isPosted(s)&&rvOf(s)==='returned'&&canEditMod('issue')?`<button class="btn pri" data-a="issueRedo" data-id="${s.id}">إلغاء وإعادة إدخال</button>`:'')+
   (activeDoc(s)&&!isPosted(s)&&canEditMod('approve')?`<button class="btn danger" data-a="cancelIssue" data-id="${s.id}">إلغاء الإذن</button>`:'');
 /* ---------- sequence check (تسلسل الأذون): every number in a paper book must be accounted for ---------- */
 // books: each department's issue numbers (the «رقم السند / أمر التشغيل» field), plus the GRN internal numbers as one book
@@ -1448,9 +1447,82 @@ function rvBar(col,x){
   if(st==='entered'&&canReview())b.push(`<button class="btn sm pri" data-a="rvSet" data-col="${col}" data-id="${x.id}" data-to="reviewed">اتراجع ✓</button>`);
   if((st==='entered'||st==='reviewed')&&canPost())b.push(`<button class="btn sm${st==='reviewed'?' pri':''}" data-a="rvSet" data-col="${col}" data-id="${x.id}" data-to="posted">${st==='reviewed'?'اعتمد واترحّل':'اعتمد من غير مراجعة'}</button>`);
   if((st==='entered'&&canReview())||(st==='reviewed'&&canPost()))b.push(`<button class="btn sm danger" data-a="rvBack" data-col="${col}" data-id="${x.id}">رجّعه للتصحيح</button>`);
-  if(st==='returned'&&(canEditMod(viewOfCol(col))||canReview()))b.push(`<button class="btn sm pri" data-a="rvSet" data-col="${col}" data-id="${x.id}" data-to="entered">اتصلّح، ابعته للمراجعة</button>`);
+  if(st==='returned'&&canFixDoc(col,x)&&x.status!=='void')b.push(`<button class="btn sm pri" data-a="${EDIT_ACT[col]}" data-col="${col}" data-id="${x.id}">عدّل الإذن ✎</button>`);
+  if(st==='returned'&&(canEditMod(viewOfCol(col))||canReview()))b.push(`<button class="btn sm" data-a="rvSet" data-col="${col}" data-id="${x.id}" data-to="entered">مفيش تعديل، ابعته للمراجعة</button>`);
   return`<div class="note${st==='returned'?' warn':''}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span>${chip(l,t)}${who}${st==='returned'&&x.rvNote?`<br><b>ملاحظة المراجع:</b> ${esc(x.rvNote)} · ${whoH(x.returnedBy)}`:''}${st==='posted'?'<br><small>الإذن ده اتقفل: مينفعش يتعدّل ولا يتلغي.</small>':''}</span><span class="tags">${b.join('')}</span></div>`;
 }
+/* ---------- editing a voucher that came back for correction ----------
+   Same voucher, same number: the fields are rewritten and stock moves by the DIFFERENCE only (one movement per
+   changed item). The before-state is kept in rvLog ({to:'edited', before}) so the error report can show exactly
+   what changed. Posted vouchers can't be edited; a voucher with returns against it can't either (cancel instead). */
+const canFixDoc=(col,x)=>x&&activeDoc(x)&&!isPosted(x)&&(canEditMod(viewOfCol(col))||canPost());
+const snap=x=>({dept:x.dept,wo:x.wo,date:x.date,supplierId:x.supplierId,dn:x.dn,paperNo:x.paperNo,lines:clone(x.lines||[])});
+function openIssueEdit(id){
+  const s=byId('issues',id);if(!canFixDoc('issues',s)){toast('الإذن ده مينفعش يتعدّل','bad');return}
+  if((s.lines||[]).some(l=>l.returned)){toast('الإذن ده عليه مرتجع، مينفعش يتعدّل. كلّم المدير يلغيه وسجّله تاني','bad');return}
+  issueForm(null,isBranchIssue(s)?'branch':undefined,{editId:id,dept:s.dept,wo:s.wo,by:s.by,notes:s.notes,date:s.date,lines:(s.lines||[]).map(l=>({itemId:l.itemId,qty:l.qty}))});
+}
+async function saveIssueEdit(id,fd,lines,isBranch){
+  const cur=byId('issues',id);if(!canFixDoc('issues',cur)){toast('الإذن ده مينفعش يتعدّل','bad');return false}
+  if((cur.lines||[]).some(l=>l.returned)){toast('الإذن ده عليه مرتجع، مينفعش يتعدّل','bad');return false}
+  const dept=fd.get('dept').trim(),wo=(fd.get('wo')||'').trim(),date=fd.get('date');
+  const deptRec=S.depts.find(x=>x.name===dept&&x.active!=='no');
+  if(S.depts.length&&!deptRec){toast(`"${dept}" مش قسم أو فرع مسجل`,'bad');return false}
+  if(isBranch&&deptRec&&deptRec.kind!=='branch'){toast(`"${dept}" مش فرع`,'bad');return false}
+  if(!isBranch&&deptRec&&deptRec.kind==='branch'){toast(`"${dept}" فرع. الصرف للفروع من «تسليم لفرع»`,'bad');return false}
+  const oldA=aggregate(cur.lines||[]),newA=aggregate(lines),delta={};
+  new Set([...Object.keys(oldA),...Object.keys(newA)]).forEach(k=>{const d=Math.round(((newA[k]||0)-(oldA[k]||0))*1000)/1000;if(d)delta[k]=d});
+  const more={};Object.entries(delta).forEach(([k,d])=>{if(d>0)more[k]=d});
+  const short=stockShort(more);if(short.length){toast('الرصيد مش كفاية للزيادة: '+short.join('، '),'bad');return false}
+  const n=(cur.rvLog||[]).filter(e=>e.to==='edited').length+1,toBranch=isBranch||(deptRec&&deptRec.kind==='branch');
+  const oldCost={},oldPrice={};(cur.lines||[]).forEach(l=>{oldCost[l.itemId]=l.cost;if(l.price!=null)oldPrice[l.itemId]=l.price});
+  const newLines=lines.map(l=>{const it=byId('items',l.itemId)||{};return Object.assign({itemId:l.itemId,qty:l.qty,cost:oldCost[l.itemId]!=null?oldCost[l.itemId]:(+it.cost||0),returned:0},toBranch?{price:oldPrice[l.itemId]!=null?oldPrice[l.itemId]:(+it.price||0)}:{})});
+  for(const[iid,d]of Object.entries(delta))await addMovement(iid,-d,'issueEdit',cur.no,'تعديل بعد المراجعة · '+dept,null,{key:cur.no+'-E'+n+'-'+iid,date});
+  const now=Date.now();
+  await patch('issues',id,{dept,wo,date,by:fd.get('by'),notes:fd.get('notes'),lines:newLines,rv:'entered',editedAt:now,editedBy:me.id||'',
+    rvLog:[...(cur.rvLog||[]),{from:rvOf(cur),to:'edited',by:me.id||'',at:now,before:snap(cur)}]},'اتعدّل بعد ملاحظة المراجع ورجع للمراجعة');
+  toast(`اتعدّل ${cur.no} ورجع للمراجعة`);
+}
+// receipts: header fields always (until posted); quantities/prices only while every lot is still waiting for QC
+function grnEditForm(id){
+  const g=byId('grns',id);if(!canFixDoc('grns',g)||g.status==='void'){toast('الإذن ده مينفعش يتعدّل','bad');return}
+  const ins=S.inspections.filter(x=>x.grn===g.no),qcDone=ins.some(x=>x.status==='done');
+  const L=g.lines||[];
+  openDrawer(`تعديل ${g.no}`,`<form class="main">${g.rvNote?`<div class="note warn"><span><b>ملاحظة المراجع:</b> ${esc(g.rvNote)}</span></div>`:''}
+  ${qcDone?'<div class="note"><span>جزء من الإذن ده اتفحص ودخل المخزون، فالكميات والأسعار مقفولة. لو الكمية غلط: مرتجع لمورد أو تسوية جرد، أو المدير يلغيه.</span></div>':''}
+  <div class="fg">${g.poId?'':sel('المورد','supplierId',S.suppliers.map(s=>[s.id,s.name]),g.supplierId,{full:true})}
+    ${fld('تاريخ الاستلام','date',{type:'date',value:g.date,req:true})}
+    ${fld('رقم إذن تسليم المورد','dn',{value:g.dn||'',attrs:'dir="ltr"'})}
+    ${fld('رقم سند الاستلام الداخلي','paperNo',{value:g.paperNo||'',attrs:'dir="ltr" inputmode="numeric"'})}
+    ${fld('رقم اللوط / الدفعة','lot',{value:g.lot||'',attrs:'dir="ltr"'})}
+    ${fld('المستلم (أمين المخزن)','by',{value:g.by||''})}</div>
+  <h3 class="sec">الأصناف</h3><div class="lines">${L.map((l,i)=>`<div class="line rcv"><span>${esc(itemName(l.itemId))}</span><input name="q_${i}" type="text" inputmode="decimal" data-calc="1" value="${l.qty}" aria-label="الكمية"${qcDone?' disabled':''}><input name="p_${i}" type="text" inputmode="decimal" data-calc="1" value="${l.price}" aria-label="سعر الوحدة"${qcDone?' disabled':''}></div>`).join('')}</div>
+  <div class="fg">${area('ملاحظات الاستلام','notes',g.notes||'')}</div>${formActions('احفظ التعديل وابعته للمراجعة')}</form>`,
+  async fd=>{
+    const cur=byId('grns',id);if(!canFixDoc('grns',cur)){toast('الإذن ده مينفعش يتعدّل','bad');return false}
+    if(closedGuard(fd.get('date')))return false;
+    const pno=String(fd.get('paperNo')||'').trim();if(pno){const u=paperUsers('grns','',pno).filter(x=>x.id!==id&&x.status!=='cancelled');if(u.length){toast(`رقم السند ${pno} متسجل في ${u[0].no}`,'bad');return false}}
+    const lines=clone(cur.lines||[]);const insNow=S.inspections.filter(x=>x.grn===cur.no),locked=insNow.some(x=>x.status==='done');
+    if(!locked)lines.forEach((l,i)=>{const q=toNum(fd.get('q_'+i)),p=toNum(fd.get('p_'+i));if(!isNaN(q)&&q>0)l.qty=q;if(!isNaN(p)&&p>=0)l.price=p});
+    const d={date:fd.get('date'),dn:fd.get('dn'),paperNo:pno,lot:String(fd.get('lot')||'').trim(),by:fd.get('by'),notes:fd.get('notes'),lines,rv:'entered',editedAt:Date.now(),editedBy:me.id||''};
+    if(!cur.poId&&fd.get('supplierId'))d.supplierId=fd.get('supplierId');
+    if(!locked){
+      for(const x of insNow.filter(x=>x.status==='pending')){const l=lines.find(l=>l.itemId===x.itemId);if(l)await patch('inspections',x.id,{qty:l.qty,price:l.price,lot:d.lot,date:d.date,supplierId:d.supplierId||cur.supplierId},'تعديل إذن الاستلام '+cur.no)}
+      if(cur.poId){const p=byId('pos',cur.poId);if(p){const pl=clone(p.lines||[]),rc=clone(p.receipts||[]);rc.filter(r=>r.grn===cur.no).forEach(r=>{const nl=lines.find(l=>l.itemId===r.itemId);if(!nl)return;const dq=nl.qty-r.qty;if(!dq)return;const ln=pl.find(x=>x.itemId===r.itemId);if(ln)ln.received=Math.max(0,(ln.received||0)+dq);r.qty=nl.qty});await patch('pos',p.id,{lines:pl,receipts:rc},'تعديل إذن الاستلام '+cur.no)}}
+    }
+    d.rvLog=[...(cur.rvLog||[]),{from:rvOf(cur),to:'edited',by:me.id||'',at:d.editedAt,before:snap(cur)}];
+    await patch('grns',id,d,'اتعدّل بعد ملاحظة المراجع ورجع للمراجعة');toast(`اتعدّل ${cur.no} ورجع للمراجعة`);
+  });
+}
+// returns: their quantities already moved stock through linked records, so only the paperwork fields are editable
+function docHeaderEditForm(col,id){
+  const x=byId(col,id);if(!canFixDoc(col,x)){toast('الإذن ده مينفعش يتعدّل','bad');return}
+  openDrawer(`تعديل ${x.no}`,`<form class="main">${x.rvNote?`<div class="note warn"><span><b>ملاحظة المراجع:</b> ${esc(x.rvNote)}</span></div>`:''}<p class="f full"><small>هنا بتتعدّل البيانات (رقم السند، التاريخ، الملاحظات). لو الكميات غلط، المدير يلغي الإذن ويتسجّل من جديد.</small></p><div class="fg">
+    ${fld('رقم السند الورقي','paperNo',{value:x.paperNo||'',attrs:'dir="ltr"'})}${fld('التاريخ','date',{type:'date',value:x.date,req:true})}${area('ملاحظات','notes',x.notes||'')}</div>${formActions('احفظ التعديل وابعته للمراجعة')}</form>`,
+  async fd=>{const cur=byId(col,id);if(closedGuard(fd.get('date')))return false;const now=Date.now();
+    await patch(col,id,{paperNo:String(fd.get('paperNo')||'').trim(),date:fd.get('date'),notes:fd.get('notes'),rv:'entered',editedAt:now,editedBy:me.id||'',rvLog:[...(cur.rvLog||[]),{from:rvOf(cur),to:'edited',by:me.id||'',at:now,before:snap(cur)}]},'اتعدّل بعد ملاحظة المراجع ورجع للمراجعة');toast(`اتعدّل ${cur.no} ورجع للمراجعة`)});
+}
+const EDIT_ACT={issues:'issueEdit',grns:'grnEdit',rreturns:'docEdit',ireturns:'docEdit'};
 const viewOfCol=col=>({issues:'issue',grns:'grn',rreturns:'rret',ireturns:'iret'})[col];
 async function rvSet(col,id,to,note){
   const x=byId(col,id);if(!x||x.status==='cancelled')return;const from=rvOf(x);if(from==='posted'){toast('الإذن ده اترحّل خلاص','bad');return}
@@ -1480,6 +1552,11 @@ function fixDiff(oldDoc,newDoc){
   if(oldDoc.dept!==newDoc.dept)out.push(`الجهة: ${oldDoc.dept} ← ${newDoc.dept}`);
   if((oldDoc.wo||'')!==(newDoc.wo||''))out.push(`رقم السند: ${oldDoc.wo||'—'} ← ${newDoc.wo||'—'}`);
   if(oldDoc.date!==newDoc.date)out.push(`التاريخ: ${oldDoc.date} ← ${newDoc.date}`);
+  if((oldDoc.paperNo||'')!==(newDoc.paperNo||''))out.push(`رقم السند: ${oldDoc.paperNo||'—'} ← ${newDoc.paperNo||'—'}`);
+  if((oldDoc.dn||'')!==(newDoc.dn||''))out.push(`إذن المورد: ${oldDoc.dn||'—'} ← ${newDoc.dn||'—'}`);
+  if(oldDoc.supplierId&&newDoc.supplierId&&oldDoc.supplierId!==newDoc.supplierId)out.push(`المورد: ${supName(oldDoc.supplierId)} ← ${supName(newDoc.supplierId)}`);
+  const pr=d=>{const m={};(d.lines||[]).forEach(l=>{if(l.price!=null)m[l.itemId]=+l.price});return m},pa=pr(oldDoc),pb=pr(newDoc);
+  Object.keys(pa).forEach(id=>{if(pb[id]!=null&&Math.round((pa[id]-pb[id])*100))out.push(`سعر ${itemName(id)}: ${num(pa[id],2)} ← ${num(pb[id],2)}`)});
   return out;
 }
 function renderApprStats(mth){
@@ -1492,7 +1569,11 @@ function renderApprStats(mth){
       const backs=E.filter(e=>e.to==='returned');if(backs.length)p.ret++;
       if(x.status==='cancelled'&&!x.cancelRedo)p.canc++;
       if(x.status!=='cancelled'&&['entered','returned'].includes(rvOf(x)))p.pend++;
-      backs.forEach(e=>{const fixed=S.issues.find(n=>n.replaces===x.id);errs.push({d,e,fixed,diff:fixed?fixDiff(x,fixed):[]})});
+      backs.forEach(e=>{
+        // fixed in place (عدّل الإذن): the next 'edited' event after this return holds the before-state
+        const i=E.indexOf(e),ed=E.slice(i+1).find(f=>f.to==='edited');
+        if(ed){const nxt=E.slice(E.indexOf(ed)+1).find(f=>f.to==='edited');errs.push({d,e,fixed:{no:x.no+' (اتعدّل)'},diff:fixDiff(ed.before,nxt?nxt.before:x)});return}
+        const fixed=S.issues.find(n=>n.replaces===x.id);errs.push({d,e,fixed,diff:fixed?fixDiff(x,fixed):[]})});
       if(x.status==='cancelled'&&!x.cancelRedo){const e=E.find(e=>e.to==='cancelled')||{by:x.cancelledBy,at:x.cancelledAt,note:x.cancelReason};errs.push({d,e:Object.assign({},e,{to:'cancelled'}),fixed:null,diff:[]})}}
     E.forEach((e,i)=>{
       if(e.to==='reviewed'){const r=re(e.by);r.rev++;if(e.by===x.createdBy)r.self++;r.hrs.push((e.at-(+x.createdAt||+x.ts||e.at))/36e5);
@@ -1582,7 +1663,8 @@ function issueForm(itemId,kind,pre){
   const deptList=(isBranch?S.depts.filter(d=>d.active!=='no'&&d.kind==='branch'):S.depts.filter(d=>d.active!=='no'&&d.kind!=='branch')).sort((a,b)=>String(a.code).localeCompare(String(b.code)));
   let dupAck='';
   const deptField=deptList.length?sel(isBranch?'الفرع المستلم':'الجهة المستلمة','dept',[['','اختار'],...deptList.map(d=>[d.name,`${d.name} (${(DEPT_K[d.kind]||DEPT_K.prod)[0]})`])],pre.dept||'',{full:true,req:true}):fld(isBranch?'الفرع المستلم':'الجهة المستلمة','dept',{value:pre.dept||(isBranch?'':'الإنتاج'),req:true,attrs:'list="depts"'});
-  openDrawer(isBranch?'تسليم لفرع':'إذن صرف جديد',`<form class="main"><div class="fg">
+  const editing=pre.editId?byId('issues',pre.editId):null;
+  openDrawer(editing?`تعديل ${editing.no}`:isBranch?'تسليم لفرع':'إذن صرف جديد',`<form class="main">${editing&&editing.rvNote?`<div class="note warn"><span><b>ملاحظة المراجع:</b> ${esc(editing.rvNote)}</span></div>`:''}${editing?'<p class="f full"><small>عدّل اللي محتاج يتعدّل واحفظ. المخزون هيتظبط بالفرق بس، والإذن هيرجع للمراجعة تاني بنفس رقمه.</small></p>':''}<div class="fg">
     ${deptField}
     ${sel('المخزن','whId',whOpts(),'',{full:true})}
     ${fld(isBranch?'تاريخ التسليم':'تاريخ الصرف','date',{type:'date',value:pre.date||today(),req:true})}
@@ -1592,10 +1674,11 @@ function issueForm(itemId,kind,pre){
   <h3 class="sec">الأصناف</h3>${linesBlock(pre.lines&&pre.lines.length?pre.lines:[{itemId}],{np:true})}
   <div id="avail" class="f"><small></small></div>
   <div class="fg">${area('ملاحظات','notes',pre.notes||'')}</div>
-  ${formActions(isBranch?'سلّم للفرع واخصم من المخزون':'اصرف واخصم من المخزون')}</form>`,
+  ${formActions(editing?'احفظ التعديل وابعته للمراجعة':isBranch?'سلّم للفرع واخصم من المخزون':'اصرف واخصم من المخزون')}</form>`,
   async fd=>{
     const lines=readLines(fd,true);if(!lines.length){toast(noLinesMsg(fd),'bad');return false}
     if(closedGuard(fd.get('date')))return false;
+    if(pre.editId)return await saveIssueEdit(pre.editId,fd,lines,isBranch);
     const retry=!!drawerNos.ISS,need=aggregate(lines),short=stockShort(need);if(short.length&&!retry){toast('الرصيد مش كفاية: '+short.join('، '),'bad');return false}
     // same paper number already used in this book: warn once (could be a double entry); a second press goes through
     // (legit when one paper voucher is entered as two system vouchers). A cancelled voucher doesn't count (re-entry).
@@ -3088,7 +3171,7 @@ const ACT={
   voidIssue:d=>voidForm('issues',d.book?{book:d.book,from:d.from,to:d.to}:null),voidGrn:d=>voidForm('grns',d.from?{from:d.from,to:d.to}:null),
   cancelIssue:d=>cancelIssueForm(d.id),cancelGrn:d=>cancelGrnForm(d.id),issueRedo:d=>cancelIssueForm(d.id,true),
   rvSet:(d,b)=>run(async()=>{b.disabled=true;await rvSet(d.col,d.id,d.to);toast(RV[d.to][0]);if(b.closest('#dBody'))ACT[RV_OPEN[d.col]]({id:d.id})}),
-  rvBack:d=>rvBackForm(d.col,d.id),
+  rvBack:d=>rvBackForm(d.col,d.id),issueEdit:d=>openIssueEdit(d.id),grnEdit:d=>grnEditForm(d.id),docEdit:d=>docHeaderEditForm(d.col,d.id),
   rvBulk:(d,b)=>arm(b,()=>run(async()=>{b.disabled=true;const ks=String(d.k||'').split(',').filter(Boolean);let n=0;for(const k of ks){const[col,id]=k.split(':');const x=byId(col,id);if(!x||isPosted(x))continue;if(d.to==='reviewed'&&rvOf(x)!=='entered')continue;await rvSet(col,id,d.to);n++}toast(`${RV[d.to][0]}: ${n} إذن`)})),
   rvExport:(d,b)=>run(async()=>{b.disabled=true;try{await rvExport(d.m)}finally{b.disabled=false}}),
   rvClose:(d,b)=>arm(b,()=>run(async()=>{const v=($('#closeDate')||{}).value;if(!v){toast('اختار التاريخ','bad');return}
@@ -3112,7 +3195,7 @@ const ACT={
 function arm(b,fn){if(b.dataset.armed){delete b.dataset.armed;fn();return}const t=b.textContent;b.dataset.armed='1';b.textContent='اضغط تاني للتأكيد';setTimeout(()=>{if(b.isConnected&&b.dataset.armed){delete b.dataset.armed;b.textContent=t}},3500)}
 // action -> module it belongs to; ':view' opens a record (read allowed if the module is visible)
 const ACT_MOD={toggleItem:'inv',roNew:'approve',roApply:'approve',roReject:'approve',addSupplier:'suppliers',editSupplier:'suppliers:view',autoCodeSup:'suppliers',xlImportSup:'suppliers',xlImportItems:'inv',addWh:'wh',editWh:'wh:view',seedWh:'wh',addDept:'dept',editDept:'dept:view',seedDept:'dept',addItem:'inv',editItem:'inv:view',move:'inv',addRfq:'rfqs',rfqFromItem:'rfqs',openRfq:'rfqs:view',award:'rfqs',setFx:'rfqs',delQuote:'rfqs',cancelRfq:'rfqs',paste:'rfqs',invite:'rfqs',copyInvite:'rfqs',
-  addPo:'pos',openPo:'pos:view',editPo:'pos',sendPo:'pos',cancelPo:'pos',approvePo:'approve',rejectPo:'approve',receive:'grn',grnNew:'grn',openGrn:'grn:view',inspect:'qa',issueNew:'issue',issueBranch:'issue',openIssue:'issue:view',voidIssue:'issue',voidGrn:'grn',cancelIssue:'approve',cancelGrn:'approve',issueRedo:'issue',rvClose:'approve',rvExport:'approve',editSale:'sales:view',
+  addPo:'pos',openPo:'pos:view',editPo:'pos',sendPo:'pos',cancelPo:'pos',approvePo:'approve',rejectPo:'approve',receive:'grn',grnNew:'grn',openGrn:'grn:view',inspect:'qa',issueNew:'issue',issueBranch:'issue',openIssue:'issue:view',voidIssue:'issue',voidGrn:'grn',cancelIssue:'approve',cancelGrn:'approve',issueRedo:'issue',issueEdit:'issue',grnEdit:'grn',rvClose:'approve',rvExport:'approve',editSale:'sales:view',
   iretNew:'iret',openIret:'iret:view',rretNew:'rret',openRret:'rret:view',custodyNew:'custody',openCustody:'custody:view',custodySettle:'custody',addShip:'ship',editShip:'ship',shipNext:'ship',openShip:'ship:view',settings:'admin',clearSample:'admin',wipeDemo:'admin',toggleMaintenance:'admin',setRole:'admin',delRole:'admin',addRole:'admin',dismissReq:'admin',approveDevice:'admin',exportXlsx:'reports',copyReport:'reports:view',openLedger:'inv:view',exportLedger:'reports',addCount:'count',openCount:'count:view',saveCount:'count',postCount:'count',cancelCount:'count',exportCountXlsx:'count:view',applyRevalPct:'reval',postReval:'reval',openReval:'reval:view',exportRevalXlsx:'reval:view',openBill:'bills:view',paySupplier:'payments',advancePayment:'payments',openPayment:'payments:view',openSupplierLedger:'bills:view',openingBalance:'bills',exportOpeningXlsx:'bills'};
 const COL_MOD={suppliers:'suppliers',items:'inv',pos:'pos',shipments:'ship',warehouses:'wh',depts:'dept'};
 const actAllowed=(name,d)=>{let spec=name==='del'?COL_MOD[d.col]:ACT_MOD[name];if(!spec)return true;const[m,v]=spec.split(':');return v==='view'?(canSee(m)||canEditMod(m)):canEditMod(m)};
