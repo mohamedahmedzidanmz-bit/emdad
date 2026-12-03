@@ -1514,7 +1514,11 @@ function renderAppr(){
     return head('مراجعة واعتماد الأذون','تقرير الأخطاء: كل إدخال رجع للتصحيح أو اتلغى، ومين مسكه، واتصلّح إزاي.',`<select class="search" style="width:auto" data-k="apprMonth" aria-label="الشهر">${months.map(m=>`<option value="${m}"${m===mth?' selected':''}>${m}</option>`).join('')}</select>`)+
     `<div>${seg('apprTab',[['entered',`للمراجعة (${all.filter(d=>rvOf(d.x)==='entered').length})`],['returned',`راجعة للتصحيح (${all.filter(d=>rvOf(d.x)==='returned').length})`],['reviewed',`للاعتماد (${all.filter(d=>rvOf(d.x)==='reviewed').length})`],['posted','اترحّلت'],['stats','تقرير الأخطاء']])}</div>`+renderApprStats(mth)}
   const cnt=k=>all.filter(d=>rvOf(d.x)===k).length;
-  let list=all.filter(d=>rvOf(d.x)===tab);
+  // type filter: issues vastly outnumber receipts, so without it the receipts sink under pages of issues
+  ui.apprTab=tab;ui.apprType=ui.apprType||'all';
+  const ty=ui.apprType,TYG={issues:['issues'],grns:['grns'],returns:['rreturns','ireturns']};
+  const inTab=all.filter(d=>rvOf(d.x)===tab),tyCnt=k=>k==='all'?inTab.length:inTab.filter(d=>TYG[k].includes(d.col)).length;
+  let list=ty==='all'?inTab:inTab.filter(d=>TYG[ty].includes(d.col));
   const mth=ui.apprMonth||today().slice(0,7);
   if(tab==='posted')list=list.filter(d=>ym(d.x.date)===mth);
   list.sort((a,b)=>String(b.x.date).localeCompare(String(a.x.date))||(b.x.ts||0)-(a.x.ts||0));
@@ -1528,7 +1532,8 @@ function renderAppr(){
   const tools=tab==='posted'?`<select class="search" style="width:auto" data-k="apprMonth" aria-label="الشهر">${months.map(m=>`<option value="${m}"${m===mth?' selected':''}>${m}</option>`).join('')}</select>${canPost()?`<button class="btn w" data-a="rvExport" data-m="${mth}">ملف الحسابات (Excel)</button>`:''}`:'';
   const close=canPost()?`<section class="panel"><div class="pbody" style="padding:12px 16px;display:flex;gap:10px;align-items:end;flex-wrap:wrap"><div><b>قفل الفترة</b><p class="sub" style="margin:4px 0 0">${closedThrough()?`مقفولة لحد <b class="code">${closedThrough()}</b>. محدش يقدر يسجّل إذن بتاريخ قبله.`:'مفيش فترة مقفولة لسه.'}</p></div><label class="f"><span>اقفل لحد تاريخ</span><input type="date" id="closeDate" value="${esc(closedThrough()||'')}"></label><button class="btn" data-a="rvClose">اقفل</button></div></section>`:'';
   return head('مراجعة واعتماد الأذون','الإذن بيتسجّل ويحرّك المخزون على طول، وبعدين المراجع يقارنه بالسند الورقي، والمدير يعتمده فيترحّل ويتقفل.',tools)+
-  `<div>${seg('apprTab',[['entered',`للمراجعة (${cnt('entered')})`],['returned',`راجعة للتصحيح (${cnt('returned')})`],['reviewed',`للاعتماد (${cnt('reviewed')})`],['posted','اترحّلت'],...(canPost()?[['stats','تقرير الأخطاء']]:[])])}</div>`+
+  `<div>${seg('apprTab',[['entered',`للمراجعة (${cnt('entered')})`],['returned',`راجعة للتصحيح (${cnt('returned')})`],['reviewed',`للاعتماد (${cnt('reviewed')})`],['posted','اترحّلت'],...(canPost()?[['stats','تقرير الأخطاء']]:[])])}</div>
+  <div style="margin-top:6px">${seg('apprType',[['all',`الكل (${tyCnt('all')})`],['grns',`الاستلام (${tyCnt('grns')})`],['issues',`الصرف (${tyCnt('issues')})`],['returns',`المرتجعات (${tyCnt('returns')})`]])}</div>`+
   (sec||`<section class="panel"><div class="empty"><b>${tab==='posted'?'مفيش أذون اترحّلت في الشهر ده':'مفيش حاجة هنا دلوقتي'}</b></div></section>`)+(tab==='posted'||tab==='reviewed'?close:'');
 }
 async function rvExport(m){
