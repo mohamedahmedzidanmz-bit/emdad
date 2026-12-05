@@ -1456,7 +1456,7 @@ function rvBar(col,x){
    changed item). The before-state is kept in rvLog ({to:'edited', before}) so the error report can show exactly
    what changed. Posted vouchers can't be edited; a voucher with returns against it can't either (cancel instead). */
 const canFixDoc=(col,x)=>x&&activeDoc(x)&&!isPosted(x)&&(canEditMod(viewOfCol(col))||canPost());
-const snap=x=>({dept:x.dept,wo:x.wo,date:x.date,supplierId:x.supplierId,dn:x.dn,paperNo:x.paperNo,lines:clone(x.lines||[])});
+const snap=x=>({dept:x.dept,wo:x.wo,date:x.date,supplierId:x.supplierId,dn:x.dn,paperNo:x.paperNo,lines:clone(x.lines||[]),billAdj:clone(x.billAdj||{})});
 function openIssueEdit(id){
   const s=byId('issues',id);if(!canFixDoc('issues',s)){toast('الإذن ده مينفعش يتعدّل','bad');return}
   if((s.lines||[]).some(l=>l.returned)){toast('الإذن ده عليه مرتجع، مينفعش يتعدّل. كلّم المدير يلغيه وسجّله تاني','bad');return}
@@ -1487,28 +1487,61 @@ async function saveIssueEdit(id,fd,lines,isBranch){
 function grnEditForm(id){
   const g=byId('grns',id);if(!canFixDoc('grns',g)||g.status==='void'){toast('الإذن ده مينفعش يتعدّل','bad');return}
   const ins=S.inspections.filter(x=>x.grn===g.no),qcDone=ins.some(x=>x.status==='done');
-  const L=g.lines||[];
+  const L=g.lines||[],bill=byId('bills','BILL-'+g.no),adj=Object.assign({},g.billAdj||{},bill?{billDiscPct:bill.billDiscPct,billDiscAmt:bill.billDiscAmt,deliveryFee:bill.deliveryFee,loadingFee:bill.loadingFee,taxPct:bill.taxPct}:{});
+  // after QC the stock is in and a supplier bill exists: price/discount can still be corrected (item cost and the bill
+  // follow), but that touches the bill, so it needs the bills right (accountant) or the approver; quantities stay locked
+  const priceOk=!qcDone||canEditMod('bills')||canPost();
+  const n0=v=>v==null||v===''?'':v;
   openDrawer(`تعديل ${g.no}`,`<form class="main">${g.rvNote?`<div class="note warn"><span><b>ملاحظة المراجع:</b> ${esc(g.rvNote)}</span></div>`:''}
-  ${qcDone?'<div class="note"><span>جزء من الإذن ده اتفحص ودخل المخزون، فالكميات والأسعار مقفولة. لو الكمية غلط: مرتجع لمورد أو تسوية جرد، أو المدير يلغيه.</span></div>':''}
+  ${qcDone?`<div class="note"><span>الإذن ده اتفحص ودخل المخزون، فـ<b>الكميات مقفولة</b> (لو الكمية غلط: مرتجع لمورد أو تسوية جرد). ${priceOk?'<b>السعر والخصومات تقدر تعدّلهم</b>: تكلفة الصنف على الرصيد الحالي وفاتورة المورد هيتظبطوا بالفرق.':'تعديل السعر والخصم بعد الفحص للمدير أو الحسابات.'}</span></div>`:''}
   <div class="fg">${g.poId?'':sel('المورد','supplierId',S.suppliers.map(s=>[s.id,s.name]),g.supplierId,{full:true})}
     ${fld('تاريخ الاستلام','date',{type:'date',value:g.date,req:true})}
     ${fld('رقم إذن تسليم المورد','dn',{value:g.dn||'',attrs:'dir="ltr"'})}
     ${fld('رقم سند الاستلام الداخلي','paperNo',{value:g.paperNo||'',attrs:'dir="ltr" inputmode="numeric"'})}
     ${fld('رقم اللوط / الدفعة','lot',{value:g.lot||'',attrs:'dir="ltr"'})}
     ${fld('المستلم (أمين المخزن)','by',{value:g.by||''})}</div>
-  <h3 class="sec">الأصناف</h3><div class="lines">${L.map((l,i)=>`<div class="line rcv"><span>${esc(itemName(l.itemId))}</span><input name="q_${i}" type="text" inputmode="decimal" data-calc="1" value="${l.qty}" aria-label="الكمية"${qcDone?' disabled':''}><input name="p_${i}" type="text" inputmode="decimal" data-calc="1" value="${l.price}" aria-label="سعر الوحدة"${qcDone?' disabled':''}></div>`).join('')}</div>
+  <h3 class="sec">الأصناف</h3><div class="lh rcv ds"><span>الصنف</span><span>الكمية</span><span>سعر الوحدة</span><span>خصم %</span></div><div class="lines">${L.map((l,i)=>`<div class="line rcv ds"><span>${esc(itemName(l.itemId))}</span><input name="q_${i}" type="text" inputmode="decimal" data-calc="1" value="${l.qty}" aria-label="الكمية"${qcDone?' disabled':''}><input name="p_${i}" type="text" inputmode="decimal" data-calc="1" value="${l.price}" aria-label="سعر الوحدة"${priceOk?'':' disabled'}><input name="d_${i}" type="text" inputmode="decimal" data-calc="1" value="${n0(l.discPct)}" placeholder="خصم %" aria-label="خصم % على الصنف"${priceOk?'':' disabled'}></div>`).join('')}</div>
+  <details class="w" style="margin-top:10px"${adj.billDiscPct||adj.billDiscAmt||adj.deliveryFee||adj.loadingFee||adj.taxPct?' open':''}><summary class="sec" style="cursor:pointer"><b>خصومات ومصاريف الفاتورة</b></summary><div class="fg">
+    ${fld('خصم % على إجمالي الفاتورة','billDiscPct',{type:'number',value:n0(adj.billDiscPct),attrs:`step="any" min="0" max="100"${priceOk?'':' disabled'}`,hint:'خصم مكتسب على الفترة، مايغيرش تكلفة الأصناف'})}
+    ${fld('خصم مبلغ من الإجمالي (ج.م)','billDiscAmt',{type:'number',value:n0(adj.billDiscAmt),attrs:`step="any" min="0"${priceOk?'':' disabled'}`,hint:'خصم مكتسب على الفترة'})}
+    ${fld('مصروف توصيل (ج.م)','deliveryFee',{type:'number',value:n0(adj.deliveryFee),attrs:`step="any" min="0"${priceOk?'':' disabled'}`})}
+    ${fld('مصروف تعتيق (ج.م)','loadingFee',{type:'number',value:n0(adj.loadingFee),attrs:`step="any" min="0"${priceOk?'':' disabled'}`})}
+    ${fld('نسبة الضريبة %','taxPct',{type:'number',value:n0(adj.taxPct),attrs:`step="any" min="0" max="100"${priceOk?'':' disabled'}`})}
+  </div></details>
   <div class="fg">${area('ملاحظات الاستلام','notes',g.notes||'')}</div>${formActions('احفظ التعديل وابعته للمراجعة')}</form>`,
   async fd=>{
     const cur=byId('grns',id);if(!canFixDoc('grns',cur)){toast('الإذن ده مينفعش يتعدّل','bad');return false}
     if(closedGuard(fd.get('date')))return false;
     const pno=String(fd.get('paperNo')||'').trim();if(pno){const u=paperUsers('grns','',pno).filter(x=>x.id!==id&&x.status!=='cancelled');if(u.length){toast(`رقم السند ${pno} متسجل في ${u[0].no}`,'bad');return false}}
     const lines=clone(cur.lines||[]);const insNow=S.inspections.filter(x=>x.grn===cur.no),locked=insNow.some(x=>x.status==='done');
-    if(!locked)lines.forEach((l,i)=>{const q=toNum(fd.get('q_'+i)),p=toNum(fd.get('p_'+i));if(!isNaN(q)&&q>0)l.qty=q;if(!isNaN(p)&&p>=0)l.price=p});
-    const d={date:fd.get('date'),dn:fd.get('dn'),paperNo:pno,lot:String(fd.get('lot')||'').trim(),by:fd.get('by'),notes:fd.get('notes'),lines,rv:'entered',editedAt:Date.now(),editedBy:me.id||''};
+    const canPrice=!locked||canEditMod('bills')||canPost();
+    // line i ↔ its inspection: inspections were created in line order, so the k-th line of an item is that item's k-th inspection
+    const insOrd=[...insNow].sort((a,b)=>(a.ts||0)-(b.ts||0)),seen={};const insOf=i=>{const it=lines[i].itemId,k=seen[it]=(seen[it]||0)+1;return insOrd.filter(x=>x.itemId===it)[k-1]};
+    const before=clone(lines),pct=v=>{const x=toNum(v);return isNaN(x)?0:Math.min(100,Math.max(0,x))};
+    lines.forEach((l,i)=>{const q=toNum(fd.get('q_'+i)),p=toNum(fd.get('p_'+i));if(!locked&&!isNaN(q)&&q>0)l.qty=q;
+      if(canPrice){if(!isNaN(p)&&p>=0)l.price=p;const dp=pct(fd.get('d_'+i));if(dp)l.discPct=dp;else delete l.discPct}});
+    const nz=k=>{const x=toNum(fd.get(k));return isNaN(x)?0:Math.max(0,x)};
+    const billAdj=canPrice?{billDiscPct:Math.min(100,nz('billDiscPct')),billDiscAmt:nz('billDiscAmt'),deliveryFee:nz('deliveryFee'),loadingFee:nz('loadingFee'),taxPct:Math.min(100,nz('taxPct'))}:(cur.billAdj||{});
+    const d={date:fd.get('date'),dn:fd.get('dn'),paperNo:pno,lot:String(fd.get('lot')||'').trim(),by:fd.get('by'),notes:fd.get('notes'),lines,billAdj,rv:'entered',editedAt:Date.now(),editedBy:me.id||''};
     if(!cur.poId&&fd.get('supplierId'))d.supplierId=fd.get('supplierId');
+    const pairs=lines.map((l,i)=>({l,o:before[i],x:insOf(i)}));
     if(!locked){
-      for(const x of insNow.filter(x=>x.status==='pending')){const l=lines.find(l=>l.itemId===x.itemId);if(l)await patch('inspections',x.id,{qty:l.qty,price:l.price,lot:d.lot,date:d.date,supplierId:d.supplierId||cur.supplierId},'تعديل إذن الاستلام '+cur.no)}
+      for(const {l,x} of pairs)if(x&&x.status==='pending')await patch('inspections',x.id,Object.assign({qty:l.qty,price:l.price,lot:d.lot,date:d.date,supplierId:d.supplierId||cur.supplierId},{discPct:+l.discPct||0}),'تعديل إذن الاستلام '+cur.no);
       if(cur.poId){const p=byId('pos',cur.poId);if(p){const pl=clone(p.lines||[]),rc=clone(p.receipts||[]);rc.filter(r=>r.grn===cur.no).forEach(r=>{const nl=lines.find(l=>l.itemId===r.itemId);if(!nl)return;const dq=nl.qty-r.qty;if(!dq)return;const ln=pl.find(x=>x.itemId===r.itemId);if(ln)ln.received=Math.max(0,(ln.received||0)+dq);r.qty=nl.qty});await patch('pos',p.id,{lines:pl,receipts:rc},'تعديل إذن الاستلام '+cur.no)}}
+    }else if(canPrice){
+      // after QC: effective unit price (price × (1 − line discount)) changed → re-cost the accepted qty onto current stock,
+      // same rule the bill screen uses for a late line discount; invoice-level discounts/fees stay period items, not cost
+      const eff=l=>(+l.price||0)*(1-Math.min(100,+l.discPct||0)/100);const costAdj={};
+      for(const {l,o,x} of pairs){if(!x)continue;const acc=+x.accepted||0,dEff=eff(l)-eff(o);
+        if(Math.abs(dEff)>1e-9||(+x.price||0)!==(+l.price||0)||(+x.discPct||0)!==(+l.discPct||0))await patch('inspections',x.id,{price:l.price,discPct:+l.discPct||0},'تعديل سعر/خصم إذن الاستلام '+cur.no);
+        if(acc&&Math.abs(dEff)>1e-9)costAdj[l.itemId]=(costAdj[l.itemId]||0)+acc*dEff}
+      for(const[iid,delta]of Object.entries(costAdj)){const it=byId('items',iid);if(!it)continue;const oh=+it.onHand||0;if(oh<=0)continue;
+        const old=+it.cost||0,nw=Math.max(0,Math.round((oh*old+delta)/oh*10000)/10000);
+        await put('items',iid,Object.assign({},strip(it),{cost:nw}),`تعديل سعر إذن ${cur.no}: التكلفة من ${money(old)} لـ ${money(nw)}`)}
+      const b=byId('bills','BILL-'+cur.no);
+      if(b){const bl=clone(b.lines||[]);bl.forEach(bx=>{const pr=pairs.find(p=>p.x&&p.x.id===bx.insId);if(!pr)return;bx.price=+pr.l.price||0;if(+pr.l.discPct){bx.discPct=+pr.l.discPct;bx.discApplied=Math.round(bx.qty*bx.price*bx.discPct/100*100)/100}else{delete bx.discPct;delete bx.discApplied}});
+        const upd=Object.assign({lines:bl,discountType:'none',discountValue:0},billAdj);upd.amount=billNet(Object.assign({},b,upd)).amount;
+        await patch('bills',b.id,upd,`تعديل من إذن الاستلام ${cur.no}: صافي ${money(upd.amount)}`)}
     }
     d.rvLog=[...(cur.rvLog||[]),{from:rvOf(cur),to:'edited',by:me.id||'',at:d.editedAt,before:snap(cur)}];
     await patch('grns',id,d,'اتعدّل بعد ملاحظة المراجع ورجع للمراجعة');toast(`اتعدّل ${cur.no} ورجع للمراجعة`);
@@ -1557,6 +1590,9 @@ function fixDiff(oldDoc,newDoc){
   if(oldDoc.supplierId&&newDoc.supplierId&&oldDoc.supplierId!==newDoc.supplierId)out.push(`المورد: ${supName(oldDoc.supplierId)} ← ${supName(newDoc.supplierId)}`);
   const pr=d=>{const m={};(d.lines||[]).forEach(l=>{if(l.price!=null)m[l.itemId]=+l.price});return m},pa=pr(oldDoc),pb=pr(newDoc);
   Object.keys(pa).forEach(id=>{if(pb[id]!=null&&Math.round((pa[id]-pb[id])*100))out.push(`سعر ${itemName(id)}: ${num(pa[id],2)} ← ${num(pb[id],2)}`)});
+  const dsc=d=>{const m={};(d.lines||[]).forEach(l=>{if(+l.discPct)m[l.itemId]=+l.discPct});return m},da=dsc(oldDoc),db=dsc(newDoc);
+  new Set([...Object.keys(da),...Object.keys(db)]).forEach(id=>{if((da[id]||0)!==(db[id]||0))out.push(`خصم ${itemName(id)}: ${num(da[id]||0,2)}% ← ${num(db[id]||0,2)}%`)});
+  const ba=oldDoc.billAdj||{},bb=newDoc.billAdj||{};[['billDiscPct','خصم الفاتورة %'],['billDiscAmt','خصم الفاتورة (مبلغ)'],['deliveryFee','التوصيل'],['loadingFee','التعتيق'],['taxPct','الضريبة %']].forEach(([k,t])=>{if((+ba[k]||0)!==(+bb[k]||0))out.push(`${t}: ${num(+ba[k]||0,2)} ← ${num(+bb[k]||0,2)}`)});
   return out;
 }
 function renderApprStats(mth){
