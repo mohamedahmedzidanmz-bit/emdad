@@ -1229,7 +1229,7 @@ function openPo(id){
 /* ---------- goods receipt (GRN) ---------- */
 function grnQc(g){const ins=S.inspections.filter(x=>x.grn===g.no);if(!ins.length)return chip('—','mute');const p=ins.filter(x=>x.status==='pending').length;if(p)return chip(`${p} منتظر فحص`,'warn');const rej=sum(ins,x=>x.rejected);return rej?chip(`مرفوض ${num(rej,2)}`,'bad'):chip('مقبول كله','ok')}
 function renderGrn(){
-  const list=S.grns.filter(g=>stOk(g,ui.grnSt)).filter(g=>match(g.no,g.dn,g.lot,g.poNo,g.paperNo,g.supplierId?supName(g.supplierId):'',...(g.lines||[]).map(l=>itemName(l.itemId)))).sort((a,b)=>(b.ts||0)-(a.ts||0));
+  const list=S.grns.filter(g=>stOk(g,ui.grnSt)).filter(g=>match(g.no,g.dn,g.lot,g.poNo,g.paperNo,...S.inspections.filter(x=>x.grn===g.no).map(x=>x.no),g.supplierId?supName(g.supplierId):'',...(g.lines||[]).map(l=>itemName(l.itemId)))).sort((a,b)=>(b.ts||0)-(a.ts||0));
   const row=g=>g.status==='void'?`<tr class="click" data-a="openGrn" data-id="${g.id}" style="opacity:.75"><td>${code(g.no)}${g.paperNo?`<span class="sub code">سند ${esc(g.paperNo)}</span>`:''}</td><td class="code">${g.date}</td><td>—</td><td>—</td><td>${chip('سند لاغي','bad')} <span class="sub">${esc(VOID_REASON[g.voidReason]||'')}</span></td><td>—</td><td class="num">—</td><td>—</td><td>${whoH(g.createdBy)}</td></tr>`:
     `<tr class="click" data-a="openGrn" data-id="${g.id}"${g.status==='cancelled'?' style="opacity:.75"':''}><td>${code(g.no)}${g.status==='cancelled'?' '+chip('ملغي','bad')+`<span class="sub">${esc(g.cancelReason||'')}</span>`:''}${g.paperNo?`<span class="sub code">سند ${esc(g.paperNo)}</span>`:''}</td><td class="code">${g.date}</td><td>${esc(supName(g.supplierId))}</td><td>${g.poNo?code(g.poNo):chip('استلام مباشر','mute')}</td><td>${linesSummary(g.lines)}</td><td>${code(g.lot)}</td><td class="num">${money(sum(g.lines||[],l=>l.qty*l.price))}</td><td>${grnQc(g)}</td><td>${whoH(g.createdBy)}</td></tr>`;
   const pend=S.inspections.filter(i=>i.status==='pending');
@@ -2363,8 +2363,8 @@ function renderInv(){
   const tools=seg('invTab',[['items','الأصناف'],['moves','حركة المخزون'],['ro',`مراجعة حد الطلب${roP?' ('+roP+')':''}`]]);
   if(ui.invTab==='ro')return renderReorderReview(tools);
   if(ui.invTab==='moves'){
-    const mv=[...S.movements].filter(m=>match(itemName(m.itemId),m.ref,m.note,MV_T[m.type])).sort((a,b)=>(b.ts||0)-(a.ts||0)).slice(0,300);
-    return head('المخزون','كل حركة دخول وخروج بمرجعها.',tools+searchBox('صنف أو مرجع')+`<button class="btn pri w" data-a="move">حركة جديدة</button>`)+`<section class="panel">${tbl(['التاريخ','الصنف','الحركة',['الكمية','num'],'المرجع','ملاحظة'],mv.map(m=>`<tr><td class="code">${m.date}</td><td>${esc(itemName(m.itemId))}</td><td>${MV_T[m.type]||m.type}</td><td class="num" style="color:var(--${m.qty<0?'bad':'ok'})">${m.qty>0?'+':''}${num(m.qty,2)} ${esc(itemUnit(m.itemId))}</td><td>${code(m.ref)}</td><td>${esc(m.note||'')}</td></tr>`),'مفيش حركات.')}</section>`;
+    const mv=[...S.movements].filter(m=>match(itemName(m.itemId),m.ref,refLabel(m.ref),m.note,MV_T[m.type])).sort((a,b)=>(b.ts||0)-(a.ts||0)).slice(0,300);
+    return head('المخزون','كل حركة دخول وخروج بمرجعها.',tools+searchBox('صنف أو مرجع')+`<button class="btn pri w" data-a="move">حركة جديدة</button>`)+`<section class="panel">${tbl(['التاريخ','الصنف','الحركة',['الكمية','num'],'المرجع','ملاحظة'],mv.map(m=>`<tr><td class="code">${m.date}</td><td>${esc(itemName(m.itemId))}</td><td>${MV_T[m.type]||m.type}</td><td class="num" style="color:var(--${m.qty<0?'bad':'ok'})">${m.qty>0?'+':''}${num(m.qty,2)} ${esc(itemUnit(m.itemId))}</td><td>${refHtml(m.ref)}</td><td>${esc(m.note||'')}</td></tr>`),'مفيش حركات.')}</section>`;
   }
   // filter bar: warehouse + category (scoped to the chosen warehouse) + stock state, all combinable; disabled items hidden unless asked
   // filter bar: multi-choice warehouse / category (scoped to the chosen warehouses) / stock state, all combinable; disabled hidden unless asked
@@ -2430,6 +2430,17 @@ function itemForm(id){
 }
 
 /* ---------- item ledger (كارتة الصنف) ---------- */
+// a movement's reference shown as the voucher people actually recognise: a QC receipt is booked against the inspection
+// (INS-…), which nobody can find in the vouchers, so it's shown (and opens) as the GRN it belongs to
+function refDoc(ref){
+  ref=String(ref||'');if(!ref)return null;const find=(col,r)=>(S[col]||[]).find(x=>x.id===r||x.no===r);
+  if(/^(QC-)?INS-/.test(ref)){const ins=find('inspections',ref.replace(/^QC-/,''));const g=ins&&S.grns.find(x=>x.no===ins.grn||x.id===ins.grn);return g?{label:g.no,act:'openGrn',id:g.id,sub:'فحص '+ref}:null}
+  for(const[p,col,act]of[['GRN-','grns','openGrn'],['ISS-','issues','openIssue'],['IRT-','ireturns','openIret'],['RRT-','rreturns','openRret'],['CNT-','counts','openCount']])
+    if(ref.startsWith(p)){const x=find(col,ref);return x?{label:x.no,act,id:x.id}:null}
+  return null;
+}
+const refLabel=ref=>{const d=refDoc(ref);return d?d.label:String(ref||'')};
+const refHtml=ref=>{if(!ref)return'—';const d=refDoc(ref);return d?`<button type="button" class="btn sm" data-a="${d.act}" data-id="${esc(d.id)}">${esc(d.label)}</button>${d.sub?`<span class="sub code">${esc(d.sub)}</span>`:''}`:code(ref)};
 function ledgerRows(id){
   const mv=S.movements.filter(m=>m.itemId===id).sort((a,b)=>(a.ts||0)-(b.ts||0));
   let bal=0;return mv.map(m=>{bal+=(+m.qty||0);return Object.assign({},m,{bal})});
@@ -2437,7 +2448,7 @@ function ledgerRows(id){
 function itemLedger(id){
   const i=byId('items',id);if(!i)return;const hb=hideBalance();
   const rows=ledgerRows(id);
-  const tr=m=>`<tr><td class="code">${m.date}</td><td>${MV_T[m.type]||m.type}</td><td>${m.ref?code(m.ref):'—'}</td><td>${esc(m.note||'')}</td><td class="num" style="color:var(--ok)">${m.qty>0?num(m.qty,2):'—'}</td><td class="num" style="color:var(--bad)">${m.qty<0?num(-m.qty,2):'—'}</td><td class="num"><b>${hb?BAL_HIDE:num(m.bal,2)}</b></td></tr>`;
+  const tr=m=>`<tr><td class="code">${m.date}</td><td>${MV_T[m.type]||m.type}</td><td>${refHtml(m.ref)}</td><td>${esc(m.note||'')}</td><td class="num" style="color:var(--ok)">${m.qty>0?num(m.qty,2):'—'}</td><td class="num" style="color:var(--bad)">${m.qty<0?num(-m.qty,2):'—'}</td><td class="num"><b>${hb?BAL_HIDE:num(m.bal,2)}</b></td></tr>`;
   openDrawer(`كارتة ${i.sku||i.name}`,smartRow([sb('inventory','الرصيد الحالي',hb?BAL_HIDE:`${num(i.onHand,2)} ${esc(i.unit||'')}`),sb('money','قيمة الرصيد',hb?BAL_HIDE:money((+i.onHand||0)*(+i.cost||0)))])+
   `<div class="kv"><div><small>الصنف</small><b>${esc(i.name)}</b></div><div><small>الكود</small><b>${esc(i.sku||'—')}</b></div><div><small>الوحدة</small><b>${esc(i.unit||'—')}</b></div><div><small>عدد الحركات</small><b>${rows.length}</b></div></div>
   ${canEditMod('reports')?`<div class="actions"><span></span><button class="btn pri" data-a="exportLedger" data-id="${id}">تصدير Excel</button></div>`:''}
@@ -3212,7 +3223,7 @@ const ACT={
     b.disabled=true;const t=b.textContent;b.textContent='بنجهّز الملف…';
     try{const X=await loadXLSX();
       const N='#,##0.00',f=(x,v)=>({t:'n',f:x,v:Math.round((+v||0)*10000)/10000,z:N}),n=v=>({t:'n',v:+v||0,z:N});
-      let r=1;const body=rows.map((m,idx)=>{r++;const prev=idx?`G${r-1}`:'0';return[m.date,MV_T[m.type]||m.type,m.ref||'',m.note||'',n(m.qty>0?m.qty:0),n(m.qty<0?-m.qty:0),f(`${prev}+E${r}-F${r}`,m.bal)]});
+      let r=1;const body=rows.map((m,idx)=>{r++;const prev=idx?`G${r-1}`:'0';return[m.date,MV_T[m.type]||m.type,refLabel(m.ref),m.note||'',n(m.qty>0?m.qty:0),n(m.qty<0?-m.qty:0),f(`${prev}+E${r}-F${r}`,m.bal)]});
       const ws=X.utils.aoa_to_sheet([['كارتة الصنف: '+(i.sku||i.name)],[i.name],[],['التاريخ','نوع الحركة','المرجع','ملاحظة','وارد','منصرف','الرصيد'],...body]);
       ws['!cols']=[{wch:12},{wch:16},{wch:16},{wch:28},{wch:12},{wch:12},{wch:12}];
       const wb=X.utils.book_new();wb.Workbook={Views:[{RTL:true}]};X.utils.book_append_sheet(wb,ws,'كارتة الصنف');
