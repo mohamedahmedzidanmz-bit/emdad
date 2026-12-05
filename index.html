@@ -1506,6 +1506,7 @@ function grnEditForm(id){
   <h3 class="sec">الأصناف</h3><div class="lh rcv ds"><span>الصنف</span><span>الكمية</span><span>سعر الوحدة</span><span>خصم %</span></div><div class="lines">${L.map((l,i)=>`<div class="line rcv ds"><span>${esc(itemName(l.itemId))}${L.length>1&&priceOk?`<label class="sub" style="display:flex;gap:4px;align-items:center;cursor:pointer;color:var(--bad)"><input type="checkbox" name="rm_${i}" value="1"> شيل الصنف ده</label>`:''}</span><input name="q_${i}" type="text" inputmode="decimal" data-calc="1" value="${l.qty}" aria-label="الكمية"${priceOk?'':' disabled'}><input name="p_${i}" type="text" inputmode="decimal" data-calc="1" value="${l.price}" aria-label="سعر الوحدة"${priceOk?'':' disabled'}><input name="d_${i}" type="text" inputmode="decimal" data-calc="1" value="${n0(l.discPct)}" placeholder="خصم %" aria-label="خصم % على الصنف"${priceOk?'':' disabled'}></div>`).join('')}</div>
   <h3 class="sec">أصناف ناقصة من الإذن <small class="sub">(اختياري)</small></h3>
   <p class="f"><small>لو فيه صنف استلمته ونسيت تسجّله في الإذن ده، ضيفه هنا. هيروح للفحص زي أي استلام، ويدخل المخزون والفاتورة بعد ما الجودة تقبله.</small></p>
+  <div class="fg">${sel('المخزن','whId',whOpts(),'',{full:true})}</div>
   ${linesBlock([],{disc:true,empty:true,addLbl:'أضف صنف'})}
   <details class="w" style="margin-top:10px"${adj.billDiscPct||adj.billDiscAmt||adj.deliveryFee||adj.loadingFee||adj.taxPct?' open':''}><summary class="sec" style="cursor:pointer"><b>خصومات ومصاريف الفاتورة</b></summary><div class="fg">
     ${fld('خصم % على إجمالي الفاتورة','billDiscPct',{type:'number',value:n0(adj.billDiscPct),attrs:`step="any" min="0" max="100"${priceOk?'':' disabled'}`,hint:'خصم مكتسب على الفترة، مايغيرش تكلفة الأصناف'})}
@@ -1579,7 +1580,7 @@ function grnEditForm(id){
       await put('inspections',ino,Object.assign({no:ino,poId:cur.poId||'',poNo:cur.poNo||'',grn:cur.no,supplierId:d.supplierId||cur.supplierId,itemId:l.itemId,qty:l.qty,price:l.price,lot:d.lot||cur.lot,expiry:cur.expiry||'',date:d.date,status:'pending',ts:Date.now()},l.discPct?{discPct:l.discPct}:{}),'صنف اتضاف لإذن الاستلام '+cur.no)}
     d.rvLog=[...(cur.rvLog||[]),{from:rvOf(cur),to:'edited',by:me.id||'',at:d.editedAt,before:snap(cur)}];
     await patch('grns',id,d,[rmIdx.length?`اتشال ${rmIdx.length} صنف`:'',added.length?`اتضاف ${added.length} صنف (راح للفحص)`:''].filter(Boolean).join(' · ')||'اتعدّل بعد ملاحظة المراجع ورجع للمراجعة');toast(`اتعدّل ${cur.no} ورجع للمراجعة`);
-  },body=>{const w=body.querySelector('#lines');if(w)w.dataset.optional='1'});
+  },body=>{const w=body.querySelector('#lines');if(w)w.dataset.optional='1';wireWhFilter(body,body.querySelector('form.main').whId)});
 }
 // returns: their quantities already moved stock through linked records, so only the paperwork fields are editable
 function docHeaderEditForm(col,id){
