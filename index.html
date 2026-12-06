@@ -68,6 +68,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 .line.ds,.lh.ds{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) 80px 30px}
 .line.rcv.ds,.lh.rcv.ds{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) 80px}
 .line.rc4,.lh.rc4{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)}
+.line.jrn,.lh.jrn{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) 100px minmax(0,1fr) minmax(0,1.2fr) 30px}
+.j-due{font-size:13px;color:var(--muted)}
 .nav button{all:unset;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 10px;border-radius:var(--r);color:var(--rail-ink);font-weight:500}
 .nav button:hover{background:rgba(255,255,255,.06)}
 .nav button[aria-current="true"]{background:var(--accent);color:var(--accent-ink)}
@@ -237,6 +239,7 @@ form{display:flex;flex-direction:column;gap:14px}
   .line.np,.lh.np{grid-template-columns:minmax(0,1fr) 80px 30px}
   .line.ds,.lh.ds{grid-template-columns:minmax(0,1fr) 64px 72px 56px 30px}
   .line.rc4,.lh.rc4{grid-template-columns:minmax(0,1fr) 60px 60px 70px}
+  .line.jrn,.lh.jrn{grid-template-columns:minmax(0,1fr) 70px 80px 30px}.line.jrn>:nth-child(4),.line.jrn>:nth-child(5),.line.jrn>:nth-child(6),.lh.jrn>:nth-child(4),.lh.jrn>:nth-child(5),.lh.jrn>:nth-child(6){display:none}
 }
 /* ================= Odoo shell ================= */
 :root{--nav-h:46px}
@@ -438,7 +441,7 @@ const DEFAULT_FORM_URL=(()=>{try{return new URL('quote-form.html',location.href)
 const S={};COLS.forEach(c=>S[c]=[]);
 const loaded=new Set();
 let db=null,mode='loading',canWrite=true;
-const ui={view:'dash',home:true,q:'',invTab:'items',invType:'all',qaTab:'pending',poFilter:'open',rfqFilter:'open',shipFilter:'active',issueKind:'all',period:'w7',actUser:'all',billsTab:'bills',vm:{},fold:new Set()};
+const ui={view:'dash',home:true,q:'',invTab:'items',invType:'all',qaTab:'pending',poFilter:'open',rfqFilter:'open',shipFilter:'active',issueKind:'all',payTab:'jrn',period:'w7',actUser:'all',billsTab:'bills',vm:{},fold:new Set()};
 
 /* ---------- identity & roles ---------- */
 let me={id:null,owner:false,editor:false},userNS=null,downloadsNS=null,drawerRO=false;const names={};
@@ -2208,10 +2211,80 @@ function openBill(id){
     toast(adj.length?`اتحفظ · ${adj.length} صنف اتعدلت تكلفته`:'اتحفظت الخصومات والمصاريف');openBill(id);
   })});
 }
+/* ---------- daily payments journal (يومية السداد): the accountant's day sheet, one line per payment ---------- */
+function renderJournal(tabs){
+  const d=ui.jrnDate||today(),can=canEditMod('payments');
+  const list=S.payments.filter(p=>p.date===d).sort((a,b)=>(a.ts||0)-(b.ts||0));
+  const byM={};list.forEach(p=>{byM[p.method]=(byM[p.method]||0)+(+p.amount||0)});
+  const nav=`<button class="btn sm" data-a="jrnDay" data-v="-1" aria-label="اليوم اللي قبله">‹ قبله</button><input type="date" class="search" style="width:auto" data-pd2="jrnDate" value="${d}" aria-label="تاريخ اليومية"><button class="btn sm" data-a="jrnDay" data-v="1" aria-label="اليوم اللي بعده">بعده ›</button>${d!==today()?'<button class="btn sm" data-a="jrnDay" data-v="0">النهارده</button>':''}`;
+  const row=(p,i)=>`<tr class="click" data-a="openPayment" data-id="${p.id}"><td class="num">${i+1}</td><td>${esc(supName(p.supplierId))}</td><td>${PAY_METHOD[p.method]||p.method}</td><td class="code">${esc(p.ref||'')}</td><td class="num">${money(p.amount)}</td><td>${p.advance?chip('دفعة مقدمة','mute'):(p.alloc||[]).length+' فاتورة'}</td><td>${esc(p.notes||'')}</td><td>${code(p.no)}</td><td>${whoH(p.createdBy)}</td></tr>`;
+  const tot=sum(list,p=>+p.amount||0);
+  return head('يومية سداد الموردين',`${d} · ${list.length} سطر · إجمالي ${money(tot)}`,tabs+nav+(can?`<button class="btn pri w" data-a="jrnNew">سطور سداد جديدة</button>`:''))+
+  `<div class="kv" style="margin-bottom:12px"><div><small>إجمالي اليومية</small><b class="big">${money(tot)}</b></div>${Object.entries(PAY_METHOD).map(([k,t])=>`<div><small>${t}</small><b>${money(byM[k]||0)}</b></div>`).join('')}</div>`+
+  `<section class="panel">${tbl([['#','num'],'المورد','الطريقة','رقم مرجعي',['المبلغ','num'],'اتخصم من','ملاحظة','رقم السداد','بواسطة'],list.map(row),`<b>مفيش سداد في يومية ${d}</b>${can?'دوس «سطور سداد جديدة» وسجّل سداد اليوم كله مرة واحدة.':''}`)}</section>`;
+}
+document.addEventListener('change',e=>{const t=e.target;if(!t.dataset||!t.dataset.pd2||!t.closest('#view')||!t.value)return;ui[t.dataset.pd2]=t.value;render()});
+function jrnRowHtml(opts){return`<div class="line jrn"><select name="j_sup" aria-label="المورد"><option value="">اختار مورد</option>${opts}</select><span class="j-due num" aria-label="المستحق">—</span><input name="j_amt" inputmode="decimal" data-calc="1" placeholder="المبلغ" aria-label="المبلغ"><select name="j_m" aria-label="الطريقة">${Object.entries(PAY_METHOD).map(([k,t])=>`<option value="${k}"${k==='cash'?' selected':''}>${t}</option>`).join('')}</select><input name="j_ref" dir="ltr" placeholder="شيك/تحويل" aria-label="رقم مرجعي"><input name="j_note" placeholder="ملاحظة" aria-label="ملاحظة"><button type="button" class="btn sm" data-a="jrnRm" aria-label="شيل السطر">×</button></div>`}
+// one row = one payment doc. The part up to what the supplier is owed goes to their oldest open bills;
+// anything above that is saved as a separate advance (دفعة مقدمة), so the day total always matches cash out.
+async function postPayment(sid,amt,date,method,ref,notes,jrn){
+  const due=Math.max(0,supplierDue(sid)),pay=Math.round(Math.min(amt,due)*100)/100,adv=Math.round((amt-pay)*100)/100,out=[];
+  if(pay>0){
+    const open=S.bills.filter(b=>b.supplierId===sid&&billStatus(b)!=='paid').sort((a,b)=>(a.dueDate||a.date||'').localeCompare(b.dueDate||b.date||''));
+    let left=pay;const alloc=[];
+    for(const b of open){if(left<=0)break;const rem=Math.max(0,(+b.amount||0)-(+b.paid||0));const take=Math.round(Math.min(rem,left)*100)/100;if(take<=0)continue;alloc.push([b.id,take]);left=Math.round((left-take)*100)/100}
+    const no=genNo('PAY');
+    await put('payments',no,{no,date,supplierId:sid,amount:pay,method,ref,notes,alloc,jrn,ts:Date.now()});
+    for(const[bid,take]of alloc){const b=byId('bills',bid);await patch('bills',bid,{paid:Math.round(((+b.paid||0)+take)*100)/100},`سداد ${money(take)} بإذن ${no}`)}
+    out.push(no);
+  }
+  if(adv>0){const no=genNo('PAY');await put('payments',no,{no,date,supplierId:sid,amount:adv,method,ref,notes:[notes,'الزيادة عن المستحق'].filter(Boolean).join(' · '),alloc:[],advance:true,jrn,ts:Date.now()});out.push(no)}
+  return out;
+}
+function journalForm(){
+  if(!S.suppliers.length){toast('أضف مورد الأول','bad');return}
+  const d=ui.jrnDate||today();
+  const sups=[...S.suppliers].sort((a,b)=>a.name.localeCompare(b.name,'ar')),opts=sups.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('');
+  openDrawer(`يومية سداد ${d}`,`<form class="main"><div class="fg">${fld('تاريخ اليومية','date',{type:'date',value:d,req:true})}</div>
+    <p class="o-sub" style="margin:6px 0">كل سطر = سداد لمورد. المبلغ بيتخصم من أقدم فواتيره، ولو أكبر من المستحق الزيادة بتتسجل دفعة مقدمة.</p>
+    <div class="lh jrn"><span>المورد</span><span>المستحق</span><span>المبلغ</span><span>الطريقة</span><span>رقم مرجعي</span><span>ملاحظة</span><span></span></div>
+    <div class="lines" id="jrnLines">${[0,1,2].map(()=>jrnRowHtml(opts)).join('')}</div>
+    <div><button type="button" class="btn sm" data-a="jrnAdd">+ سطر</button></div>
+    <div class="kv" style="margin-top:12px"><div><small>عدد السطور</small><b id="jrnN">0</b></div><div><small>إجمالي اليومية</small><b class="big" id="jrnT">0</b></div><div><small>منها دفعات مقدمة</small><b id="jrnA">0</b></div></div>
+    ${formActions('سجّل اليومية')}</form>`,
+  async fd=>{
+    const date=fd.get('date');if(!date){toast('اختار تاريخ اليومية','bad');return false}
+    if(closedGuard(date))return false;
+    const amtIn=[...$('#jrnLines').querySelectorAll('[name=j_amt]')];amtIn.forEach(runCalc);
+    const S_=fd.getAll('j_sup'),A=amtIn.map(i=>i.value),M=fd.getAll('j_m'),R=fd.getAll('j_ref'),N=fd.getAll('j_note');
+    const rows=[];for(let i=0;i<S_.length;i++){const amt=toNum(A[i]);if(!S_[i]&&!(amt>0))continue;
+      if(!S_[i]){toast(`السطر ${i+1}: اختار المورد`,'bad');return false}
+      if(!(amt>0)){toast(`السطر ${i+1}: اكتب مبلغ أكبر من صفر`,'bad');return false}
+      rows.push({sid:S_[i],amt:Math.round(amt*100)/100,m:M[i],ref:(R[i]||'').trim(),note:(N[i]||'').trim()})}
+    if(!rows.length){toast('اكتب سطر سداد واحد على الأقل','bad');return false}
+    const tot=sum(rows,r=>r.amt);
+    if(!confirm(`هيتسجل ${rows.length} سداد بتاريخ ${date} بإجمالي ${money(tot)}. متأكد؟`))return false;
+    const jrn='JRN-'+date.replace(/-/g,'');let n=0;
+    for(const r of rows){n+=(await postPayment(r.sid,r.amt,date,r.m,r.ref,r.note,jrn)).length}
+    ui.jrnDate=date;toast(`اتسجلت اليومية: ${rows.length} سطر بإجمالي ${money(tot)}`);setTimeout(render,50);
+  },body=>{
+    const f=body.querySelector('form'),w=body.querySelector('#jrnLines');
+    const upd=()=>{const rows=[...w.querySelectorAll('.line')];const used={};let n=0,t=0,a=0;
+      rows.forEach(r=>{const sid=r.querySelector('[name=j_sup]').value,amt=toNum(r.querySelector('[name=j_amt]').value)||0,dueEl=r.querySelector('.j-due');
+        if(!sid){dueEl.textContent='—';dueEl.title='';return}
+        const due=Math.max(0,supplierDue(sid)-(used[sid]||0));used[sid]=(used[sid]||0)+amt;
+        dueEl.textContent=money(due);const over=amt>due+0.01;dueEl.style.color=over?'var(--warn,#b26a00)':'';dueEl.title=over?`الزيادة ${money(amt-due)} هتتسجل دفعة مقدمة`:'';
+        if(amt>0){n++;t+=amt;if(over)a+=amt-due}});
+      body.querySelector('#jrnN').textContent=n;body.querySelector('#jrnT').textContent=money(t);body.querySelector('#jrnA').textContent=money(a)};
+    w.addEventListener('change',upd);w.addEventListener('input',upd);w._opts=opts;w._upd=upd;upd();
+  });
+}
 function renderPayments(){
+  const tabs=seg('payTab',[['jrn','اليومية'],['list','كل السدادات']]);
+  if((ui.payTab||'jrn')==='jrn')return renderJournal(tabs);
   const list=[...S.payments].filter(p=>match(p.no,supName(p.supplierId),p.ref)).sort((a,b)=>(b.ts||0)-(a.ts||0));
   const row=p=>`<tr class="click" data-a="openPayment" data-id="${p.id}"><td>${code(p.no)}${p.advance?' '+chip('دفعة مقدمة','mute'):''}</td><td>${esc(supName(p.supplierId))}</td><td class="code">${p.date}</td><td>${PAY_METHOD[p.method]||p.method}</td><td class="num">${money(p.amount)}</td><td>${whoH(p.createdBy)}</td></tr>`;
-  return head('سداد الموردين','سجّل دفعة لمورد، وهتتوزع تلقائي على أقدم فواتيره المستحقة.',searchBox('مورد، رقم سداد، أو مرجع')+`<button class="btn w" data-a="advancePayment">دفعة مقدمة</button><button class="btn pri w" data-a="paySupplier">سداد جديد</button>`)+
+  return head('سداد الموردين','سجّل دفعة لمورد، وهتتوزع تلقائي على أقدم فواتيره المستحقة.',tabs+searchBox('مورد، رقم سداد، أو مرجع')+`<button class="btn w" data-a="advancePayment">دفعة مقدمة</button><button class="btn pri w" data-a="paySupplier">سداد جديد</button>`)+
   `<section class="panel">${tbl(['رقم السداد','المورد','التاريخ','الطريقة',['المبلغ','num'],'بواسطة'],list.map(row),S.payments.length?'مفيش نتايج للبحث ده.':'<b>مفيش سدادات لسه</b>سجّل أول سداد لمورد من هنا.')}</section>`;
 }
 function paySupplierForm(sid){
@@ -3308,6 +3381,10 @@ const ACT={
   rretNew:d=>rreturnForm(d.id),openRret:d=>openRret(d.id),
   custodyNew:()=>custodyForm(),openCustody:d=>openCustody(d.id),custodySettle:d=>custodySettleForm(d.id),
   addShip:()=>shipForm(),editShip:d=>shipForm(d.id),shipNext:d=>run(async()=>{await shipNext(d.id);if(!$('#drawer').hidden)openShip(d.id)}),
+  jrnNew:()=>journalForm(),
+  jrnAdd:()=>{const w=$('#jrnLines');if(w)w.insertAdjacentHTML('beforeend',jrnRowHtml(w._opts))},
+  jrnRm:(d,el)=>{const r=el&&el.closest('.line.jrn'),w=$('#jrnLines');if(r&&w&&w.children.length>1){r.remove();w._upd&&w._upd()}else if(r){r.querySelectorAll('input').forEach(i=>i.value='');r.querySelector('select').value='';w._upd&&w._upd()}},
+  jrnDay:d=>{const v=+d.v;ui.jrnDate=v?addDays(ui.jrnDate||today(),v):today();render()},
   addLine:()=>{const w=$('#lines');w.insertAdjacentHTML('beforeend',lineRow({},{np:w.dataset.np==='1',disc:w.dataset.disc==='1'}));if(w.closest('form.ship'))w.lastElementChild.querySelector('[name=li_price]').required=false},
   rmLine:(d,b)=>{const w=b.closest('.lines');if(w.children.length>1||w.dataset.optional==='1')b.closest('.line').remove()},
   del:(d,b)=>arm(b,()=>run(async()=>{
@@ -3320,7 +3397,7 @@ const ACT={
 };
 function arm(b,fn){if(b.dataset.armed){delete b.dataset.armed;fn();return}const t=b.textContent;b.dataset.armed='1';b.textContent='اضغط تاني للتأكيد';setTimeout(()=>{if(b.isConnected&&b.dataset.armed){delete b.dataset.armed;b.textContent=t}},3500)}
 // action -> module it belongs to; ':view' opens a record (read allowed if the module is visible)
-const ACT_MOD={toggleItem:'inv',roNew:'approve',roApply:'approve',roReject:'approve',addSupplier:'suppliers',editSupplier:'suppliers:view',autoCodeSup:'suppliers',xlImportSup:'suppliers',xlImportItems:'inv',addWh:'wh',editWh:'wh:view',seedWh:'wh',addDept:'dept',editDept:'dept:view',seedDept:'dept',addItem:'inv',editItem:'inv:view',move:'inv',addRfq:'rfqs',rfqFromItem:'rfqs',openRfq:'rfqs:view',award:'rfqs',setFx:'rfqs',delQuote:'rfqs',cancelRfq:'rfqs',paste:'rfqs',invite:'rfqs',copyInvite:'rfqs',
+const ACT_MOD={jrnNew:'payments',toggleItem:'inv',roNew:'approve',roApply:'approve',roReject:'approve',addSupplier:'suppliers',editSupplier:'suppliers:view',autoCodeSup:'suppliers',xlImportSup:'suppliers',xlImportItems:'inv',addWh:'wh',editWh:'wh:view',seedWh:'wh',addDept:'dept',editDept:'dept:view',seedDept:'dept',addItem:'inv',editItem:'inv:view',move:'inv',addRfq:'rfqs',rfqFromItem:'rfqs',openRfq:'rfqs:view',award:'rfqs',setFx:'rfqs',delQuote:'rfqs',cancelRfq:'rfqs',paste:'rfqs',invite:'rfqs',copyInvite:'rfqs',
   addPo:'pos',openPo:'pos:view',editPo:'pos',sendPo:'pos',cancelPo:'pos',approvePo:'approve',rejectPo:'approve',receive:'grn',grnNew:'grn',openGrn:'grn:view',inspect:'qa',issueNew:'issue',issueBranch:'issue',openIssue:'issue:view',voidIssue:'issue',voidGrn:'grn',cancelIssue:'approve',cancelGrn:'approve',issueRedo:'issue',issueEdit:'issue',grnEdit:'grn',rvClose:'approve',rvExport:'approve',editSale:'sales:view',
   iretNew:'iret',openIret:'iret:view',rretNew:'rret',openRret:'rret:view',custodyNew:'custody',openCustody:'custody:view',custodySettle:'custody',addShip:'ship',editShip:'ship',shipNext:'ship',openShip:'ship:view',settings:'admin',clearSample:'admin',wipeDemo:'admin',toggleMaintenance:'admin',setRole:'admin',delRole:'admin',addRole:'admin',dismissReq:'admin',approveDevice:'admin',exportXlsx:'reports',copyReport:'reports:view',openLedger:'inv:view',exportLedger:'reports',addCount:'count',openCount:'count:view',saveCount:'count',postCount:'count',cancelCount:'count',exportCountXlsx:'count:view',applyRevalPct:'reval',postReval:'reval',openReval:'reval:view',exportRevalXlsx:'reval:view',openBill:'bills:view',paySupplier:'payments',advancePayment:'payments',openPayment:'payments:view',openSupplierLedger:'bills:view',openingBalance:'bills',exportOpeningXlsx:'bills'};
 const COL_MOD={suppliers:'suppliers',items:'inv',pos:'pos',shipments:'ship',warehouses:'wh',depts:'dept'};
