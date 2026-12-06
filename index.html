@@ -67,7 +67,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .line.np,.lh.np{grid-template-columns:minmax(0,2fr) minmax(0,1fr) 30px}
 .line.ds,.lh.ds{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) 80px 30px}
 .line.ds.vl,.lh.ds.vl{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) 80px minmax(0,1fr) 30px}.line.rcv.ds.vl,.lh.rcv.ds.vl{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) 80px minmax(0,1fr) minmax(0,1fr)}.li-val{font-weight:600;white-space:nowrap}
-.grn-tot{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}.grn-tot>div{flex:1 1 140px;border:1px solid var(--line,#ddd);border-radius:8px;padding:8px 12px;background:var(--soft,#f7f5f7)}.grn-tot small{display:block;color:var(--mute,#777)}.grn-tot b{font-size:18px}.grn-tot:empty{display:none}
+.grn-tot{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}.grn-tot>div{flex:1 1 140px;border:1px solid var(--line,#ddd);border-radius:8px;padding:8px 12px;background:var(--soft,#f7f5f7)}.grn-tot small{display:block;color:var(--mute,#777)}.grn-tot b{font-size:18px}.grn-tot:empty{display:none}.gt-det{margin-top:8px;border:1px solid var(--line,#ddd);border-radius:8px;padding:6px 12px;max-width:520px}.gt-r{display:flex;justify-content:space-between;gap:12px;padding:4px 0;border-bottom:1px dashed var(--line,#e5e5e5)}.gt-r:last-child{border-bottom:0}.gt-r.neg b{color:var(--bad,#c0392b)}.gt-r.tot{font-size:16px}.gt-r.tot b{font-size:17px}.gt-r.mute{color:var(--mute,#777)}
 .line.rcv.ds,.lh.rcv.ds{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) 80px}
 .line.rc4,.lh.rc4{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)}
 .line.jrn,.lh.jrn{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) 100px minmax(0,1fr) minmax(0,1.2fr) 30px}
@@ -1247,16 +1247,26 @@ function renderGrn(){
 // live value per GRN line (qty × price − line discount) + running total box (#grnTot), and the net after the optional
 // bill discounts / tax / delivery. Works on any .line.vl in the drawer: new-GRN lines (li_*, r_/rd_ on a PO) and the
 // edit screen's existing lines (q_/p_/d_, skipping ones marked for removal)
+// the voucher's money summary, item by item down to what's owed the supplier: same math as the supplier bill (billNet),
+// every discount / expense / tax that's on the voucher shown on its own line (only the ones that aren't zero)
+function grnTotHtml(lines,adj){
+  const n=billNet(Object.assign({lines},adj||{})),row=(l,v,cls)=>`<div class="gt-r${cls?' '+cls:''}"><span>${l}</span><b>${v}</b></div>`;
+  const det=[n.lineDiscAmt>0.005?row('قيمة الأصناف قبل الخصم',money(n.subtotal))+row('خصم الأصناف','− '+money(n.lineDiscAmt),'neg'):'',
+    n.pctAmt>0.005?row(`خصم ${num(n.pct,2)}% على الإجمالي`,'− '+money(n.pctAmt),'neg'):'',n.fixAmt>0.005?row('خصم مبلغ','− '+money(n.fixAmt),'neg'):'',
+    n.taxAmt>0.005?row(`ضريبة ${num(n.taxPct,2)}%`,'+ '+money(n.taxAmt)):'',n.delivery>0.005?row('مصروف توصيل (على المورد)','+ '+money(n.delivery)):''].join('');
+  return`<div id="grnTot"><div class="grn-tot"><div><small>عدد الأصناف</small><b>${lines.length}</b></div><div><small>إجمالي الأصناف</small><b>${money(n.afterLines)}</b></div>${det||n.loading>0.005?`<div><small>الصافي على حساب المورد</small><b>${money(n.amount)}</b></div>`:''}</div>
+  ${det||n.loading>0.005?`<div class="gt-det">${det}${det?row('الصافي على حساب المورد',money(n.amount),'tot'):''}${n.loading>0.005?row('مصروف تعتيق (للعمال، مش على المورد)',money(n.loading),'mute'):''}</div>`:''}</div>`;
+}
 function grnLiveTotals(body,f){
-  const tb=body.querySelector('#grnTot'),nv=v=>{const x=evalCalc(String(v||''));return x!=null&&isFinite(+x)?+x:(parseFloat(v)||0)};
-  const tot=()=>{let n=0,gross=0;
+  let tb=body.querySelector('#grnTot');const nv=v=>{const x=evalCalc(String(v||''));return x!=null&&isFinite(+x)?+x:(parseFloat(v)||0)};
+  const tot=()=>{const lines=[];
     body.querySelectorAll('.line.vl').forEach(r=>{const cell=r.querySelector('.li-val'),rm=r.querySelector('[name^=rm_]');
       if(rm&&rm.value){if(cell)cell.textContent='—';return}
       const qi=r.querySelector('[name=li_qty],[name^=r_],[name^=q_]'),pi=r.querySelector('[name=li_price],[name^=p_]'),di=r.querySelector('[name=li_disc],[name^=rd_],[name^=d_]');
       const qq=nv(qi&&qi.value),pr=pi?nv(pi.value):(+r.dataset.price||0),d=Math.min(100,Math.max(0,nv(di&&di.value))),v=qq*pr*(1-d/100);
-      if(cell)cell.textContent=qq>0&&pr>0?money(v):'—';if(qq>0){n++;gross+=v}});
-    const g=k=>Math.max(0,nv(f[k]&&f[k].value)),afterDisc=Math.max(0,gross*(1-Math.min(100,g('billDiscPct'))/100)-g('billDiscAmt')),net=afterDisc*(1+Math.min(100,g('taxPct'))/100)+g('deliveryFee');
-    if(tb)tb.innerHTML=`<div><small>عدد الأصناف</small><b>${n}</b></div><div><small>إجمالي الإذن</small><b>${money(gross)}</b></div>${Math.abs(net-gross)>0.005?`<div><small>الصافي بعد الخصم والمصاريف والضريبة</small><b>${money(net)}</b></div>`:''}`};
+      if(cell)cell.textContent=qq>0&&pr>0?money(v):'—';if(qq>0)lines.push({qty:qq,price:pr,discPct:d})});
+    const g=k=>Math.max(0,nv(f[k]&&f[k].value));
+    if(tb)tb.outerHTML=grnTotHtml(lines,{billDiscPct:g('billDiscPct'),billDiscAmt:g('billDiscAmt'),deliveryFee:g('deliveryFee'),loadingFee:g('loadingFee'),taxPct:g('taxPct')});tb=body.querySelector('#grnTot')};
   f.addEventListener('input',tot);f.addEventListener('change',tot);body.addEventListener('click',()=>setTimeout(tot,0));
   tot();return tot;
 }
@@ -1274,7 +1284,7 @@ function grnForm(poId){
     ${fld('تاريخ انتهاء الصلاحية','expiry',{type:'date',hint:'للخامات القابلة للتلف بس، سيبها فاضية لو مش منطبقة'})}
     ${fld('المستلم (أمين المخزن)','by',{})}
   </div>
-  <h3 class="sec">الأصناف المستلمة</h3><div id="grnLines" style="display:flex;flex-direction:column;gap:8px"></div><div id="grnTot" class="grn-tot"></div>
+  <h3 class="sec">الأصناف المستلمة</h3><div id="grnLines" style="display:flex;flex-direction:column;gap:8px"></div><div id="grnTot"></div>
   <details class="w" style="margin-top:10px"><summary class="sec" style="cursor:pointer"><b>خصومات ومصاريف الفاتورة</b> <small class="sub">(اختياري، لو فاتورة المورد جت مع البضاعة)</small></summary>
   <div class="fg">
     ${fld('خصم % على إجمالي الفاتورة','billDiscPct',{type:'number',attrs:'step="any" min="0" max="100"',hint:'خصم مكتسب على الفترة'})}
@@ -1317,11 +1327,11 @@ function grnForm(poId){
 }
 function openGrn(id){
   const g=byId('grns',id);if(!g)return;if(g.status==='void')return openVoidDoc('grns',g);const ins=S.inspections.filter(x=>x.grn===g.no);const hb=hideBalance();
-  const rows=(g.lines||[]).map(l=>{const x=ins.find(i=>i.itemId===l.itemId);let st=chip('—','mute');if(x)st=x.status==='pending'?chip('منتظر فحص','warn'):x.status==='cancelled'?chip('اتلغى قبل الفحص','mute'):chip(`مقبول ${num(x.accepted,2)}${x.rejected?` · مرفوض ${num(x.rejected,2)}`:''}`,x.rejected?'bad':'ok');return hb?`<tr><td>${esc(itemName(l.itemId))}</td><td class="num">${num(l.qty,2)} ${esc(itemUnit(l.itemId))}</td><td>${st}</td><td>${x&&x.status==='pending'?`<button class="btn sm pri w" data-a="inspect" data-id="${x.id}">افحص</button>`:''}</td></tr>`:`<tr><td>${esc(itemName(l.itemId))}</td><td class="num">${num(l.qty,2)} ${esc(itemUnit(l.itemId))}</td><td class="num">${money(l.price)}</td><td class="num">${money(l.qty*l.price)}</td><td>${st}</td><td>${x&&x.status==='pending'?`<button class="btn sm pri w" data-a="inspect" data-id="${x.id}">افحص</button>`:''}</td></tr>`});
+  const rows=(g.lines||[]).map(l=>{const x=ins.find(i=>i.itemId===l.itemId);let st=chip('—','mute');if(x)st=x.status==='pending'?chip('منتظر فحص','warn'):x.status==='cancelled'?chip('اتلغى قبل الفحص','mute'):chip(`مقبول ${num(x.accepted,2)}${x.rejected?` · مرفوض ${num(x.rejected,2)}`:''}`,x.rejected?'bad':'ok');return hb?`<tr><td>${esc(itemName(l.itemId))}</td><td class="num">${num(l.qty,2)} ${esc(itemUnit(l.itemId))}</td><td>${st}</td><td>${x&&x.status==='pending'?`<button class="btn sm pri w" data-a="inspect" data-id="${x.id}">افحص</button>`:''}</td></tr>`:`<tr><td>${esc(itemName(l.itemId))}</td><td class="num">${num(l.qty,2)} ${esc(itemUnit(l.itemId))}</td><td class="num">${money(l.price)}${+l.discPct?`<span class="sub">خصم ${num(l.discPct,2)}%</span>`:''}</td><td class="num">${money(l.qty*l.price*(1-Math.min(100,+l.discPct||0)/100))}</td><td>${st}</td><td>${x&&x.status==='pending'?`<button class="btn sm pri w" data-a="inspect" data-id="${x.id}">افحص</button>`:''}</td></tr>`});
   const rejPend=ins.some(x=>(+x.rejected||0)-(+x.returned||0)>0);
   openDrawer(`إذن استلام ${g.no}`,statusbar([['rec','مستلم'],['qc','تحت الفحص'],['done','مفحوص']],ins.some(x=>x.status==='pending')?'qc':ins.length?'done':'rec',activeDoc(g)&&!isPosted(g)&&canEditMod('approve')&&!ins.some(x=>x.status==='done')?`<button class="btn danger" data-a="cancelGrn" data-id="${g.id}">إلغاء الإذن</button>`:'')+cancelRibbon(g)+rvBar('grns',g)+smartRow([...(g.poId?[sb('purchase','أمر الشراء',esc(g.poNo),'pos',g.poNo,'poFilter:all')]:[]),sb('quality','لوطات منتظرة فحص',ins.filter(x=>x.status==='pending').length,'qa','','qaTab:pending')])+`<div class="kv"><div><small>المورد</small><b>${esc(supName(g.supplierId))}</b></div><div><small>التاريخ</small><b>${g.date}</b></div><div><small>أمر الشراء</small><b>${g.poNo?code(g.poNo):'استلام مباشر'}</b></div><div><small>إذن تسليم المورد</small><b>${esc(g.dn||'—')}</b></div>${g.paperNo?`<div><small>رقم السند الداخلي</small><b>${code(g.paperNo)}</b></div>`:''}<div><small>اللوط</small><b>${code(g.lot)}</b></div>${g.expiry?`<div><small>تاريخ انتهاء الصلاحية</small><b>${daysBetween(today(),g.expiry)<0?chip(g.expiry+' (فاتت)','bad'):daysBetween(today(),g.expiry)<=7?chip(g.expiry,'warn'):g.expiry}</b></div>`:''}<div><small>المستلم</small><b>${esc(g.by||'—')}</b></div></div>
   <div class="panel">${tbl(hb?['الصنف',['الكمية','num'],'الفحص','']:['الصنف',['الكمية','num'],['سعر الوحدة','num'],['القيمة','num'],'الفحص',''],rows,'—')}</div>
-  ${hb?'':(()=>{const ls=g.lines||[],gross=sum(ls,l=>(+l.qty||0)*(+l.price||0)),net=sum(ls,l=>(+l.qty||0)*(+l.price||0)*(1-(+l.discPct||0)/100));return`<div class="grn-tot"><div><small>عدد الأصناف</small><b>${ls.length}</b></div><div><small>إجمالي الإذن</small><b>${money(gross)}</b></div>${Math.abs(net-gross)>0.005?`<div><small>بعد خصم الأصناف</small><b>${money(net)}</b></div>`:''}</div>`})()}
+  ${hb?'':(()=>{const ls=g.lines||[],gross=sum(ls,l=>(+l.qty||0)*(+l.price||0)),net=sum(ls,l=>(+l.qty||0)*(+l.price||0)*(1-(+l.discPct||0)/100));const bl=byId('bills','BILL-'+g.no),adj=Object.assign({},g.billAdj||{},bl?{billDiscPct:bl.billDiscPct,billDiscAmt:bl.billDiscAmt,deliveryFee:bl.deliveryFee,loadingFee:bl.loadingFee,taxPct:bl.taxPct}:{});return grnTotHtml(ls,adj)})()}
   ${g.notes?`<div class="note"><span>${esc(g.notes)}</span></div>`:''}
   ${histHtml(g)}
   <div class="actions w"><div class="gap">${rejPend?`<button class="btn danger" data-a="rretNew" data-id="${g.supplierId}">رجّع المرفوض للمورد</button>`:''}${g.poId?`<button class="btn" data-a="openPo" data-id="${g.poId}">افتح أمر الشراء</button>`:''}</div></div>`);
@@ -1535,7 +1545,7 @@ function grnEditForm(id){
   <p class="f"><small>لو فيه صنف استلمته ونسيت تسجّله في الإذن ده، ضيفه هنا. هيروح للفحص زي أي استلام، ويدخل المخزون والفاتورة بعد ما الجودة تقبله.</small></p>
   <div class="fg">${sel('المخزن','whId',whOpts(),'',{full:true})}</div>
   ${linesBlock([],{disc:true,val:true,empty:true,addLbl:'أضف صنف'})}
-  <div id="grnTot" class="grn-tot"></div>
+  <div id="grnTot"></div>
   <details class="w" style="margin-top:10px"${adj.billDiscPct||adj.billDiscAmt||adj.deliveryFee||adj.loadingFee||adj.taxPct?' open':''}><summary class="sec" style="cursor:pointer"><b>خصومات ومصاريف الفاتورة</b></summary><div class="fg">
     ${fld('خصم % على إجمالي الفاتورة','billDiscPct',{type:'number',value:n0(adj.billDiscPct),attrs:`step="any" min="0" max="100"${priceOk?'':' disabled'}`,hint:'خصم مكتسب على الفترة، مايغيرش تكلفة الأصناف'})}
     ${fld('خصم مبلغ من الإجمالي (ج.م)','billDiscAmt',{type:'number',value:n0(adj.billDiscAmt),attrs:`step="any" min="0"${priceOk?'':' disabled'}`,hint:'خصم مكتسب على الفترة'})}
