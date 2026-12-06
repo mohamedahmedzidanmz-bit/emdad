@@ -362,6 +362,7 @@ tr.grp:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .o-sheet{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);max-width:1080px;width:100%;margin-inline:auto;min-width:0;position:relative;overflow:hidden}
 .sheet .sb{padding:24px clamp(16px,4vw,40px) 32px;gap:18px}
 .o-title{font-size:26px;font-weight:600;margin:0;line-height:1.3;overflow-wrap:anywhere;padding-inline-end:40px}
+.o-title-ed{cursor:text;border-bottom:1px dashed transparent;outline:none}.o-title-ed:hover{border-bottom-color:var(--line,#ccc)}.o-title-ed:focus{border-bottom:1px solid var(--pri,#714b67)}
 .o-sbar{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:-24px calc(-1 * clamp(16px,4vw,40px)) 0;padding:8px clamp(16px,4vw,40px);border-bottom:1px solid var(--line);background:var(--surface)}
 .o-btns{display:flex;gap:6px;flex-wrap:wrap}
 .o-steps{display:flex;flex-wrap:wrap;margin-inline-start:auto;row-gap:4px}
@@ -2503,7 +2504,15 @@ function itemForm(id){
     if(id){const fresh=byId('items',id)||i;if(Math.abs((+d.cost||0)-(+i.cost||0))<1e-9)d.cost=fresh.cost;await put('items',id,Object.assign({},strip(fresh),d,{onHand:fresh.onHand}))}
     else{const nid=genNo('IT');d.onHand=+d.onHand||0;await put('items',nid,d);if(d.onHand)await put('movements',genNo('MV'),{itemId:nid,qty:d.onHand,type:'open',ref:'',note:'رصيد افتتاحي',date:today(),ts:Date.now()})}
     toast(id?'اتحفظ الصنف':'اتضاف الصنف')},
-  body=>{const f=body.querySelector('form.main');if(!i.sku||!id)autoCode(f.sku,()=>nextSku(f.type.value,f.grp.value,id),[f.type,f.grp])});
+  body=>{const f=body.querySelector('form.main');if(!i.sku||!id)autoCode(f.sku,()=>nextSku(f.type.value,f.grp.value,id),[f.type,f.grp]);
+    // the big Odoo title is the item name: click it and type, same as the «اسم الصنف» field (kept in sync both ways)
+    const h=body.querySelector('h1.o-title'),nm=f.elements.namedItem('name');
+    const show=()=>nm.value+(itemOff(i)?' · معطّل':'');
+    if(id&&h&&nm&&!drawerRO&&canWrite){h.addEventListener('focus',()=>{h.textContent=nm.value});h.setAttribute('contenteditable','plaintext-only');if(h.contentEditable!=='plaintext-only')h.setAttribute('contenteditable','true');h.title='دوس هنا وعدّل اسم الصنف، وبعدين احفظ';h.classList.add('o-title-ed');
+      h.addEventListener('input',()=>{nm.value=h.textContent.replace(/\s+/g,' ').trim()});
+      h.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();h.blur()}});
+      h.addEventListener('blur',()=>{h.textContent=show()});
+      nm.addEventListener('input',()=>{if(document.activeElement!==h)h.textContent=show()})}});
 }
 
 /* ---------- item ledger (كارتة الصنف) ---------- */
