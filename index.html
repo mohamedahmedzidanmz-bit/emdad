@@ -2896,12 +2896,17 @@ async function shipNext(id){
 /* ---------- management reports ---------- */
 function periodRange(){
   const t=today(),ym=t.slice(0,7),d=new Date();
+  if(ui.period==='c'){let a=ui.pFrom||ym+'-01',b=ui.pTo||t;if(a>b)[a,b]=[b,a];return[a,b,'فترة مخصصة']}
   if(ui.period==='w7')return[addDays(t,-6),t,'آخر 7 أيام'];
   if(ui.period==='m')return[ym+'-01',t,'الشهر ده'];
   if(ui.period==='pm'){const p=new Date(d.getFullYear(),d.getMonth()-1,1);return[`${p.getFullYear()}-${pad(p.getMonth()+1)}-01`,addDays(ym+'-01',-1),'الشهر اللي فات']}
   return[t.slice(0,4)+'-01-01',t,'السنة دي'];
 }
 const inR=(d,R)=>!!d&&d>=R[0]&&d<=R[1];
+// quick presets + a free من/إلى range; picking either date switches to the custom period
+function periodTools(){const R=periodRange();return seg('period',[['w7','آخر 7 أيام'],['m','الشهر ده'],['pm','الشهر اللي فات'],['y','السنة دي']])+
+  `<label class="o-sub" style="display:inline-flex;align-items:center;gap:6px">من <input type="date" class="search" style="width:auto" data-pd="pFrom" value="${R[0]}" aria-label="من تاريخ"></label><label class="o-sub" style="display:inline-flex;align-items:center;gap:6px">إلى <input type="date" class="search" style="width:auto" data-pd="pTo" value="${R[1]}" aria-label="إلى تاريخ"></label>`}
+document.addEventListener('change',e=>{const t=e.target;if(!t.dataset||!t.dataset.pd||!t.closest('#view')||!t.value)return;const R=periodRange();ui.pFrom=R[0];ui.pTo=R[1];ui[t.dataset.pd]=t.value;ui.period='c';if(typeof auditFullOn!=='undefined'&&auditFullOn)loadAuditFull(periodRange());render()});
 const cmpPrice=q=>q.vat==='inc'?q.price/1.14:+q.price;
 function reportData(){
   const R=periodRange();
@@ -2929,7 +2934,7 @@ function renderReports(){
   if(D.rejPend.length)dec.push(['warn',`${D.rejPend.length} لوط مرفوض لسه مارجعش للمورد`,`${num(sum(D.rejPend,x=>x.rejected-(x.returned||0)),2)} وحدة`,'nav','rret']);
   if(D.creditPend.length)dec.push(['warn',`${money(sum(D.creditPend,x=>x.value))} مستحقة من موردين`,`${D.creditPend.length} مرتجع من غير إشعار خصم`,'nav','rret']);
   if(D.low.length)dec.push(['warn',`${D.low.length} صنف وصل حد إعادة الطلب`,D.low.slice(0,4).map(i=>i.name).join('، ')+(D.low.length>4?'…':''),'nav','inv']);
-  return head('تقارير الإدارة',`${D.R[2]} · من ${D.R[0]} لـ ${D.R[1]}`,seg('period',[['w7','آخر 7 أيام'],['m','الشهر ده'],['pm','الشهر اللي فات'],['y','السنة دي']])+`<button class="btn" data-a="copyReport">انسخ ملخص</button>${canEditMod('reports')?'<button class="btn pri" data-a="exportXlsx">تصدير Excel</button>':''}`)+
+  return head('تقارير الإدارة',`${D.R[2]} · من ${D.R[0]} لـ ${D.R[1]}`,periodTools()+`<button class="btn" data-a="copyReport">انسخ ملخص</button>${canEditMod('reports')?'<button class="btn pri" data-a="exportXlsx">تصدير Excel</button>':''}`)+
   `<div class="kpis">
     <div class="kpi"><small>أوامر الشراء</small><b>${money(D.poVal)}</b><span>${D.pos.length} أمر</span></div>
     <div class="kpi"><small>التوفير من مقارنة العروض</small><b style="color:var(--ok)">${money(D.savTotal)}</b><span>${D.sav.length} ترسية مقارنة بمتوسط العروض التانية</span></div>
@@ -3072,7 +3077,7 @@ function renderActivity(){
   const byUser={};all.forEach(e=>{if(e.u)byUser[e.u]=(byUser[e.u]||0)+1});
   const fullBtn=`<button class="btn sm" data-a="toggleAuditFull">${auditFullOn?'رجوع للسجل السريع':'السجل الكامل من قاعدة البيانات'}</button>`;
   const note=auditFullOn?(auditFullLoading?`<div class="hint t-info">بيحمّل السجل الكامل من قاعدة البيانات…</div>`:auditFullErr?`<div class="hint t-bad">${esc(auditFullErr)}</div>`:`<div class="hint t-ok">ده السجل الكامل من قاعدة البيانات (append-only، مش بيتمسح ولا بيتعدّل — حتى مدير النظام مايقدرش يمسحه)، مش الـ30 حركة الأخيرة المخزّنة جوه كل سجل.</div>`):'';
-  return head('سجل النشاط',`مين عمل إيه · ${auditFullOn?'كل الفترة المختارة من قاعدة البيانات':R[2]}`,seg('period',[['w7','آخر 7 أيام'],['m','الشهر ده'],['pm','الشهر اللي فات'],['y','السنة دي']])+`<select class="search" style="width:auto" data-k="actUser" aria-label="المستخدم"><option value="all">كل الناس</option>${users.map(u=>`<option value="${esc(u)}"${ui.actUser===u?' selected':''}>${esc(uLabel(u))} (${byUser[u]})</option>`).join('')}</select>`+searchBox('إجراء أو رقم')+fullBtn)+note+
+  return head('سجل النشاط',`مين عمل إيه · ${auditFullOn?'كل الفترة المختارة من قاعدة البيانات':R[2]}`,periodTools()+`<select class="search" style="width:auto" data-k="actUser" aria-label="المستخدم"><option value="all">كل الناس</option>${users.map(u=>`<option value="${esc(u)}"${ui.actUser===u?' selected':''}>${esc(uLabel(u))} (${byUser[u]})</option>`).join('')}</select>`+searchBox('إجراء أو رقم')+fullBtn)+note+
   `<section class="panel">${tbl(['الوقت','بواسطة','النوع','المرجع','الإجراء'],list.map(e=>{const op=OPENER[e.col],ok=op&&actAllowed(op,{})&&byId(e.col,e.id);return`<tr${ok?` class="click" data-a="${op}" data-id="${esc(e.id)}"`:''}><td class="code">${fmtTs(e.t)}</td><td>${whoH(e.u)}</td><td>${COL_T[e.col]||e.col}</td><td>${e.col==='roles'?whoH(e.id):code(e.ref)}</td><td>${esc(e.a)}</td></tr>`}),'مفيش نشاط مسجل في الفترة دي. التسجيل بيبدأ من أول عملية بعد التحديث ده.')}</section>`;
 }
 
