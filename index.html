@@ -2086,9 +2086,11 @@ function renderBills(){
   <section class="panel">${tbl(['رقم الفاتورة','المورد','التاريخ','الاستحقاق',['القيمة','num'],['المسدد','num'],['المتبقي','num'],'الحالة'],list.map(row),S.bills.length?'مفيش نتايج للبحث ده.':'<b>مفيش فواتير لسه</b>أي استلام يتقبل في فحص الجودة بيعمل فاتورة هنا تلقائي.')}</section>`;
 }
 function supplierLedgerRows(sid,from,to){
-  const bills=S.bills.filter(b=>b.supplierId===sid).map(b=>({date:b.date,type:b.opening?'opening':'bill',ref:b.no,debit:+b.amount||0,credit:0,ts:b.ts||0}));
-  const pays=S.payments.filter(p=>p.supplierId===sid).map(p=>({date:p.date,type:p.advance?'advance':'payment',ref:p.no,debit:0,credit:+p.amount||0,ts:p.ts||0}));
-  const rets=S.rreturns.filter(r=>r.supplierId===sid).map(r=>({date:r.date,type:'return',ref:r.no,debit:0,credit:rrAP(r),ts:r.ts||0}));
+  // each row carries the source voucher (GRN for a bill, the return, the payment) so the statement can link to it
+  const grnOf=b=>S.grns.find(g=>'BILL-'+g.no===b.id||(b.grn&&g.no===b.grn));
+  const bills=S.bills.filter(b=>b.supplierId===sid).map(b=>{const g=!b.opening&&grnOf(b);return{date:b.date,type:b.opening?'opening':'bill',ref:g?g.no:b.no,paper:g?(g.paperNo||''):'',dn:g?(g.dn||''):'',bill:b.no,lk:g?['grns',g.id]:['bills',b.id],debit:+b.amount||0,credit:0,ts:b.ts||0}});
+  const pays=S.payments.filter(p=>p.supplierId===sid).map(p=>({date:p.date,type:p.advance?'advance':'payment',ref:p.no,paper:p.ref||'',lk:['payments',p.id],debit:0,credit:+p.amount||0,ts:p.ts||0}));
+  const rets=S.rreturns.filter(r=>r.supplierId===sid).map(r=>({date:r.date,type:'return',ref:r.no,paper:r.paperNo||'',lk:['rreturns',r.id],debit:0,credit:rrAP(r),ts:r.ts||0}));
   const all=[...bills,...pays,...rets].sort((a,b)=>(a.date||'').localeCompare(b.date||'')||a.ts-b.ts);
   let bal=0,opening=0;const rows=[];
   for(const r of all){
@@ -2101,19 +2103,20 @@ function supplierLedgerRows(sid,from,to){
 }
 function openSupplierLedger(sid){
   const s=byId('suppliers',sid);if(!s)return;
-  const tr=r=>`<tr><td class="code">${r.date}</td><td>${r.type==='opening'?'رصيد افتتاحي':r.type==='bill'?'فاتورة':r.type==='return'?'مرتجع لمورد':r.type==='advance'?'دفعة مقدمة':'سداد'}</td><td>${code(r.ref)}</td><td class="num" style="color:var(--bad)">${r.debit?money(r.debit):'—'}</td><td class="num" style="color:var(--ok)">${r.credit?money(r.credit):'—'}</td><td class="num"><b>${money(r.bal)}</b></td></tr>`;
+  const tr=r=>`<tr><td class="code">${r.date}</td><td>${r.type==='opening'?'رصيد افتتاحي':r.type==='bill'?'فاتورة':r.type==='return'?'مرتجع لمورد':r.type==='advance'?'دفعة مقدمة':'سداد'}</td><td>${r.paper?`<a href="#" class="code" data-a="ledOpen" data-col="${r.lk[0]}" data-id="${esc(r.lk[1])}" data-sid="${sid}" title="افتح السند">${esc(r.paper)}</a>`:'—'}</td><td><a href="#" data-a="ledOpen" data-col="${r.lk[0]}" data-id="${esc(r.lk[1])}" data-sid="${sid}" title="افتح السند">${code(r.ref)}</a>${r.bill&&r.bill!==r.ref?`<br><small class="o-sub">فاتورة ${esc(r.bill)}</small>`:''}</td><td class="num" style="color:var(--bad)">${r.debit?money(r.debit):'—'}</td><td class="num" style="color:var(--ok)">${r.credit?money(r.credit):'—'}</td><td class="num"><b>${money(r.bal)}</b></td></tr>`;
   const draw=()=>{
-    const from=($('#ledFrom')||{}).value||'',to=($('#ledTo')||{}).value||'';
+    const from=($('#ledFrom')||{}).value||'',to=($('#ledTo')||{}).value||'';ui.ledF=[sid,from,to];
     const{rows,opening}=supplierLedgerRows(sid,from,to);
     const panel=$('#ledPanel');if(!panel)return;
     panel.innerHTML=(from?`<div class="kv"><div><small>الرصيد أول المدة</small><b>${money(opening)}</b></div></div>`:'')+
-      tbl(['التاريخ','النوع','المرجع',['مدين (فاتورة)','num'],['دائن (مرتجع/سداد)','num'],['الرصيد','num']],rows.map(tr),'لسه مفيش حركات على المورد ده في الفترة دي.');
+      tbl(['التاريخ','النوع','رقم السند','الإذن / المرجع',['مدين (فاتورة)','num'],['دائن (مرتجع/سداد)','num'],['الرصيد','num']],rows.map(tr),'لسه مفيش حركات على المورد ده في الفترة دي.');
   };
   openDrawer(`كشف حساب ${s.name}`,`<div class="kv"><div><small>الرصيد المستحق حاليًا</small><b class="big">${money(supplierDue(sid))}</b></div><div><small>عدد الفواتير</small><b>${S.bills.filter(b=>b.supplierId===sid).length}</b></div><div><small>عدد السدادات</small><b>${S.payments.filter(p=>p.supplierId===sid).length}</b></div><div><small>عدد المرتجعات</small><b>${S.rreturns.filter(r=>r.supplierId===sid).length}</b></div></div>
   <div class="fg"><label class="f"><span>من تاريخ</span><input type="date" id="ledFrom" class="in"></label><label class="f"><span>لحد تاريخ</span><input type="date" id="ledTo" class="in"></label></div>
   <div id="ledPanel" class="panel"></div>
   <div class="actions"><div class="gap"><button class="btn" data-a="openingBalance" data-id="${sid}">رصيد افتتاحي إضافي</button><button class="btn" data-a="advancePayment" data-id="${sid}">دفعة مقدمة</button></div><div class="gap"><button class="btn pri" data-a="paySupplier" data-id="${sid}">سدّد للمورد</button></div></div>`,
   null,body=>{
+    if(ui.ledF&&ui.ledF[0]===sid){body.querySelector('#ledFrom').value=ui.ledF[1];body.querySelector('#ledTo').value=ui.ledF[2]}
     body.querySelector('#ledFrom').addEventListener('change',draw);
     body.querySelector('#ledTo').addEventListener('change',draw);
     draw();
@@ -3327,6 +3330,10 @@ const ACT={
   paySupplier:d=>paySupplierForm(d&&d.id),
   advancePayment:d=>advancePaymentForm(d&&d.id),
   openPayment:d=>openPayment(d.id),
+  ledOpen:d=>{const m={grns:['grn',openGrn],rreturns:['rret',openRret],payments:['payments',openPayment],bills:['bills',openBill]}[d.col];if(!m)return;
+    if(!byId(d.col,d.id)){toast('السند ده مش موجود','bad');return}
+    drawerRO=!canEditMod(m[0]);m[1](d.id);
+    const b=$('#dBody');if(b&&d.sid)b.insertAdjacentHTML('afterbegin',`<div style="margin-bottom:8px"><button type="button" class="btn sm" data-a="openSupplierLedger" data-id="${esc(d.sid)}">‹ رجوع لكشف حساب ${esc(supName(d.sid))}</button></div>`)},
   openSupplierLedger:d=>openSupplierLedger(d.id),
   openingBalance:d=>openingBalanceForm(d&&d.id),
   exportOpeningXlsx:(d,b)=>run(async()=>{b.disabled=true;try{await exportOpeningXlsx()}finally{b.disabled=false}}),
