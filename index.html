@@ -1503,7 +1503,7 @@ function grnEditForm(id){
     ${fld('رقم سند الاستلام الداخلي','paperNo',{value:g.paperNo||'',attrs:'dir="ltr" inputmode="numeric"'})}
     ${fld('رقم اللوط / الدفعة','lot',{value:g.lot||'',attrs:'dir="ltr"'})}
     ${fld('المستلم (أمين المخزن)','by',{value:g.by||''})}</div>
-  <h3 class="sec">الأصناف</h3><div class="lh rcv ds"><span>الصنف</span><span>الكمية</span><span>سعر الوحدة</span><span>خصم %</span></div><div class="lines">${L.map((l,i)=>`<div class="line rcv ds"><span>${esc(itemName(l.itemId))}${L.length>1&&priceOk?`<label class="sub" style="display:flex;gap:4px;align-items:center;cursor:pointer;color:var(--bad)"><input type="checkbox" name="rm_${i}" value="1"> شيل الصنف ده</label>`:''}</span><input name="q_${i}" type="text" inputmode="decimal" data-calc="1" value="${l.qty}" aria-label="الكمية"${priceOk?'':' disabled'}><input name="p_${i}" type="text" inputmode="decimal" data-calc="1" value="${l.price}" aria-label="سعر الوحدة"${priceOk?'':' disabled'}><input name="d_${i}" type="text" inputmode="decimal" data-calc="1" value="${n0(l.discPct)}" placeholder="خصم %" aria-label="خصم % على الصنف"${priceOk?'':' disabled'}></div>`).join('')}</div>
+  <h3 class="sec">الأصناف</h3><div class="lh ds"><span>الصنف</span><span>الكمية</span><span>سعر الوحدة</span><span>خصم %</span><span></span></div><div class="lines" id="grnEditLines">${L.map((l,i)=>`<div class="line ds" data-gl="${i}"><span class="li-item"><b>${esc(itemName(l.itemId))}</b><span class="sub gl-rm" hidden style="color:var(--bad)">هيتشال من الإذن</span><input type="hidden" name="rm_${i}" value=""></span><input name="q_${i}" type="text" inputmode="decimal" data-calc="1" value="${l.qty}" aria-label="الكمية"${priceOk?'':' disabled'}><input name="p_${i}" type="text" inputmode="decimal" data-calc="1" value="${l.price}" aria-label="سعر الوحدة"${priceOk?'':' disabled'}><input name="d_${i}" type="text" inputmode="decimal" data-calc="1" value="${n0(l.discPct)}" placeholder="خصم %" aria-label="خصم % على الصنف"${priceOk?'':' disabled'}>${priceOk?`<button type="button" class="icon" data-a="grnRmLine" data-i="${i}" aria-label="شيل الصنف" title="شيل الصنف من الإذن">×</button>`:'<span></span>'}</div>`).join('')}</div>
   <h3 class="sec">أصناف ناقصة من الإذن <small class="sub">(اختياري)</small></h3>
   <p class="f"><small>لو فيه صنف استلمته ونسيت تسجّله في الإذن ده، ضيفه هنا. هيروح للفحص زي أي استلام، ويدخل المخزون والفاتورة بعد ما الجودة تقبله.</small></p>
   <div class="fg">${sel('المخزن','whId',whOpts(),'',{full:true})}</div>
@@ -1530,7 +1530,8 @@ function grnEditForm(id){
     // removing a line = its quantity goes to 0 (same path as a decrease: stock, cost, bill, PO follow), then it's dropped
     const rmIdx=lines.map((l,i)=>fd.get('rm_'+i)?i:-1).filter(i=>i>=0);
     if(rmIdx.length&&!canPrice){toast('شيل صنف من إذن اتفحص للمدير أو الحسابات','bad');return false}
-    if(rmIdx.length&&rmIdx.length>=lines.length){toast('مينفعش تشيل كل الأصناف. لو الإذن كله غلط، المدير يلغيه','bad');return false}
+    // every original line may go only when at least one new item replaces them (e.g. the wrong item was picked)
+    if(rmIdx.length&&rmIdx.length>=lines.length&&!readLines(fd).length){toast('مينفعش الإذن يفضل من غير أصناف. ضيف الصنف الصح تحت، أو لو الإذن كله غلط المدير يلغيه','bad');return false}
     rmIdx.forEach(i=>{lines[i].qty=0;lines[i]._rm=true});
     const nz=k=>{const x=toNum(fd.get(k));return isNaN(x)?0:Math.max(0,x)};
     const billAdj=canPrice?{billDiscPct:Math.min(100,nz('billDiscPct')),billDiscAmt:nz('billDiscAmt'),deliveryFee:nz('deliveryFee'),loadingFee:nz('loadingFee'),taxPct:Math.min(100,nz('taxPct'))}:(cur.billAdj||{});
@@ -3255,7 +3256,10 @@ const ACT={
   voidIssue:d=>voidForm('issues',d.book?{book:d.book,from:d.from,to:d.to}:null),voidGrn:d=>voidForm('grns',d.from?{from:d.from,to:d.to}:null),
   cancelIssue:d=>cancelIssueForm(d.id),cancelGrn:d=>cancelGrnForm(d.id),issueRedo:d=>cancelIssueForm(d.id,true),
   rvSet:(d,b)=>run(async()=>{b.disabled=true;await rvSet(d.col,d.id,d.to);toast(RV[d.to][0]);if(b.closest('#dBody'))ACT[RV_OPEN[d.col]]({id:d.id})}),
-  rvBack:d=>rvBackForm(d.col,d.id),issueEdit:d=>openIssueEdit(d.id),grnEdit:d=>grnEditForm(d.id),docEdit:d=>docHeaderEditForm(d.col,d.id),
+  rvBack:d=>rvBackForm(d.col,d.id),
+  // GRN edit: × marks an existing line for removal (applied on save); pressing it again brings the line back
+  grnRmLine:(d,b)=>{const row=b.closest('[data-gl]');if(!row)return;const h=row.querySelector('[name^=rm_]'),on=!h.value;h.value=on?'1':'';
+    row.style.opacity=on?'.5':'';row.querySelectorAll('input[type=text]').forEach(x=>x.disabled=on||x.dataset.lock==='1');row.querySelector('.gl-rm').hidden=!on;b.textContent=on?'↺':'×';b.title=on?'رجّع الصنف':'شيل الصنف من الإذن'},issueEdit:d=>openIssueEdit(d.id),grnEdit:d=>grnEditForm(d.id),docEdit:d=>docHeaderEditForm(d.col,d.id),
   rvBulk:(d,b)=>arm(b,()=>run(async()=>{b.disabled=true;const ks=String(d.k||'').split(',').filter(Boolean);let n=0;for(const k of ks){const[col,id]=k.split(':');const x=byId(col,id);if(!x||isPosted(x))continue;if(d.to==='reviewed'&&rvOf(x)!=='entered')continue;await rvSet(col,id,d.to);n++}toast(`${RV[d.to][0]}: ${n} إذن`)})),
   rvExport:(d,b)=>run(async()=>{b.disabled=true;try{await rvExport(d.m)}finally{b.disabled=false}}),
   rvClose:(d,b)=>arm(b,()=>run(async()=>{const v=($('#closeDate')||{}).value;if(!v){toast('اختار التاريخ','bad');return}
