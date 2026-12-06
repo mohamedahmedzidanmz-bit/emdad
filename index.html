@@ -824,7 +824,7 @@ function renderDash(){
   }
   pend.forEach(x=>att.push({t:'warn',b:`لوط ${x.lot} منتظر فحص`,s:`${itemName(x.itemId)} · ${num(x.qty)} ${itemUnit(x.itemId)} من ${supName(x.supplierId)}`,a:'inspect',id:x.id,l:'افحص'}));
   S.inspections.filter(x=>x.status==='done'&&x.accepted>0&&x.expiry&&x.expiry<=addDays(today(),7)).forEach(x=>{const d=daysBetween(today(),x.expiry);att.push({t:d<0?'bad':'warn',b:d<0?`لوط ${x.lot} فاتت صلاحيته من ${-d} يوم`:d===0?`لوط ${x.lot} صلاحيته تخلص النهاردة`:`لوط ${x.lot} صلاحيته تخلص خلال ${d} يوم`,s:`${itemName(x.itemId)} · ${num(x.accepted,2)} ${itemUnit(x.itemId)} · صلاحية حتى ${x.expiry}`,a:'openGrn',id:x.grn,l:'افتح الاستلام'})});
-  S.custody.filter(c=>custodyDueState(c)).forEach(c=>{const d=daysBetween(today(),c.dueDate);att.push({t:d<0?'bad':'warn',b:d<0?`عهدة ${c.no} فاتت دورة التجديد من ${-d} يوم`:`عهدة ${c.no} مستحقة تجديد خلال ${d} يوم`,s:`${itemName(c.itemId)} عند ${c.employee} · تجديد ${c.dueDate}`,a:'openCustody',id:c.id,l:'افتح العهدة'})});
+  S.custody.filter(c=>custodyDueState(c)).forEach(c=>{const d=daysBetween(today(),c.dueDate);att.push({t:d<0?'bad':'warn',b:d<0?`عهدة ${c.no} فاتت دورة التجديد من ${-d} يوم`:`عهدة ${c.no} مستحقة تجديد خلال ${d} يوم`,s:`${itemName(c.itemId)} عند ${empLabel(c)} · تجديد ${c.dueDate}`,a:'openCustody',id:c.id,l:'افتح العهدة'})});
   const rj={};pendingRej().forEach(x=>{rj[x.supplierId]=rj[x.supplierId]||{q:0,n:0};rj[x.supplierId].q+=x.rejected-(x.returned||0);rj[x.supplierId].n++});
   Object.entries(rj).forEach(([sid,v])=>att.push({t:'warn',b:`مرفوضات ${supName(sid)} لسه مارجعتش`,s:`${num(v.q,2)} وحدة في ${v.n} لوط · منتظرة إذن مرتجع`,a:'rretNew',id:sid,l:'رجّع للمورد'}));
   openRfq.filter(r=>(r.quotes||[]).length>=2).forEach(r=>att.push({t:'info',b:`طلب ${r.no} وصله ${r.quotes.length} عروض`,s:`${itemName(r.itemId)} · جاهز للمقارنة والترسية`,a:'openRfq',id:r.id,l:'قارن'}));
@@ -1944,24 +1944,29 @@ const custodyRemain=c=>Math.max(0,(+c.qty||0)-(+c.returnedQty||0)-(+c.lostQty||0
 const custodyStatus=c=>custodyRemain(c)<=1e-9?'closed':'active';
 const custodyDueState=c=>{if(custodyStatus(c)!=='active'||!c.dueDate)return null;const d=daysBetween(today(),c.dueDate);return d<0?'bad':d<=14?'warn':null};
 function custodyEmployees(){return[...new Set(S.custody.map(c=>c.employee).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar'))}
+// employee code ↔ name, from the latest custody that has both (so picking one fills the other)
+function custodyEmpMap(){const byName={},byCode={};[...S.custody].sort((a,b)=>(a.ts||0)-(b.ts||0)).forEach(c=>{const n=String(c.employee||'').trim(),k=String(c.empCode||'').trim();if(n&&k){byName[n]=k;byCode[k.toUpperCase()]=n}});return{byName,byCode}}
+const empLabel=c=>c.empCode?`${c.employee} (${c.empCode})`:c.employee;
 function renderCustody(){
-  const list=S.custody.filter(c=>match(c.no,c.employee,itemName(c.itemId))).sort((a,b)=>(b.ts||0)-(a.ts||0));
+  const list=S.custody.filter(c=>match(c.no,c.employee,c.empCode,itemName(c.itemId))).sort((a,b)=>(b.ts||0)-(a.ts||0));
   const active=S.custody.filter(c=>custodyStatus(c)==='active');
   const due=active.filter(c=>custodyDueState(c));
   const row=c=>{const st=custodyStatus(c),due=custodyDueState(c);
     const stChip=st==='closed'?chip('مقفولة','mute'):due==='bad'?chip('متأخرة التجديد','bad'):due==='warn'?chip('قربت تستحق تجديد','warn'):chip('سارية','ok');
-    return`<tr class="click" data-a="openCustody" data-id="${c.id}"><td>${code(c.no)}</td><td>${esc(itemName(c.itemId))}</td><td>${esc(c.employee)}</td><td class="num">${num(custodyRemain(c),2)} من ${num(c.qty,2)} ${esc(itemUnit(c.itemId))}</td><td class="num">${money((c.unitCost||0)*custodyRemain(c))}</td><td class="code">${c.date}</td><td class="code">${c.dueDate||'—'}</td><td>${stChip}</td></tr>`};
-  return head('العُهد','عُهد الأدوات والمهمات والعدد الخفيفة وملابس العمل، لكل موظف بالاسم. بالكمية وقيمتها عند التسليم.',searchBox('رقم، موظف، صنف')+`<button class="btn pri w" data-a="custodyNew">عهدة جديدة</button>`)+
+    return`<tr class="click" data-a="openCustody" data-id="${c.id}"><td>${code(c.no)}</td><td>${esc(itemName(c.itemId))}</td><td class="code">${esc(c.empCode||'—')}</td><td>${esc(c.employee)}</td><td class="num">${num(custodyRemain(c),2)} من ${num(c.qty,2)} ${esc(itemUnit(c.itemId))}</td><td class="num">${money((c.unitCost||0)*custodyRemain(c))}</td><td class="code">${c.date}</td><td class="code">${c.dueDate||'—'}</td><td>${stChip}</td></tr>`};
+  return head('العُهد','عُهد الأدوات والمهمات والعدد الخفيفة وملابس العمل، لكل موظف بالاسم. بالكمية وقيمتها عند التسليم.',searchBox('رقم، موظف، كود موظف، صنف')+`<button class="btn pri w" data-a="custodyNew">عهدة جديدة</button>`)+
   `<div class="kpis"><div class="kpi"><small>قيمة العهد السارية</small><b>${money(sum(active,c=>(c.unitCost||0)*custodyRemain(c)))}</b><span>${active.length} عهدة سارية</span></div><div class="kpi ${due.length?'warn':''}"><small>مستحقة تجديد</small><b>${due.length}</b><span>فاتت أو قربت تفوت دورة الاستبدال</span></div></div>
-  <section class="panel">${tbl(['رقم العهدة','الصنف','الموظف',['الكمية','num'],['القيمة الحالية','num'],'تاريخ التسليم','تاريخ التجديد','الحالة'],list.map(row),S.custody.length?'مفيش نتايج للبحث ده.':'<b>مفيش عُهد مسجلة لسه</b>سلّم أداة أو يونيفورم لموظف من هنا.')}</section>`;
+  <section class="panel">${tbl(['رقم العهدة','الصنف','كود الموظف','الموظف',['الكمية','num'],['القيمة الحالية','num'],'تاريخ التسليم','تاريخ التجديد','الحالة'],list.map(row),S.custody.length?'مفيش نتايج للبحث ده.':'<b>مفيش عُهد مسجلة لسه</b>سلّم أداة أو يونيفورم لموظف من هنا.')}</section>`;
 }
 function custodyForm(){
   if(!S.items.length){toast('أضف صنف الأول','bad');return}
   openDrawer('عهدة جديدة',`<form class="main"><div class="fg">
-    ${fld('اسم الموظف','employee',{req:true,full:true,attrs:'list="custEmps"'})}
+    ${fld('كود الموظف','empCode',{req:true,attrs:'list="custCodes" dir="ltr" maxlength="20" autocomplete="off"',hint:'لو الموظف استلم عهدة قبل كده، اكتب الكود أو الاسم والتاني هيتملي لوحده'})}
+    ${fld('اسم الموظف','employee',{req:true,attrs:'list="custEmps"'})}
     ${sel('المخزن','whId',whOpts(),'',{full:true})}
     ${fld('تاريخ التسليم','date',{type:'date',value:today(),req:true})}
   </div><datalist id="custEmps">${custodyEmployees().map(e=>`<option value="${esc(e)}">`).join('')}</datalist>
+  <datalist id="custCodes">${Object.entries(custodyEmpMap().byCode).sort((a,b)=>a[0].localeCompare(b[0])).map(([k,n])=>`<option value="${esc(k)}">${esc(n)}</option>`).join('')}</datalist>
   <h3 class="sec">الأصناف</h3>${linesBlock([],{np:true,addLbl:'صنف عهدة'})}
   <div class="fg">${area('ملاحظات','notes','')}</div>
   ${formActions('سلّم العهدة واخصم من المخزون')}</form>`,
@@ -1969,28 +1974,50 @@ function custodyForm(){
     const lines=readLines(fd,true);if(!lines.length){toast(noLinesMsg(fd),'bad');return false}
     const need=aggregate(lines),short=stockShort(need);if(short.length){toast('الرصيد مش كفاية: '+short.join('، '),'bad');return false}
     const employee=(fd.get('employee')||'').trim();if(!employee){toast('اكتب اسم الموظف','bad');return false}
+    const empCode=String(fd.get('empCode')||'').trim().toUpperCase();if(!empCode){toast('اكتب كود الموظف','bad');return false}
+    const owner=custodyEmpMap().byCode[empCode];
+    if(owner&&owner!==employee&&!confirm(`الكود ${empCode} متسجل قبل كده باسم «${owner}». تكمّل وتسجله باسم «${employee}»؟`))return false;
     const date=fd.get('date'),notes=fd.get('notes');
     for(const l of lines){
       const it=byId('items',l.itemId)||{},unitCost=+it.cost||0,cycleMonths=+it.cycleMonths||0;
       const no=formNo('CUS');
-      await put('custody',no,{no,itemId:l.itemId,employee,qty:l.qty,unitCost,returnedQty:0,lostQty:0,date,cycleMonths,dueDate:cycleMonths>0?addMonths(date,cycleMonths):'',notes,ts:Date.now()});
-      await addMovement(l.itemId,-l.qty,'custodyOut',no,employee,null,{key:no+'-'+l.itemId});
+      await put('custody',no,{no,itemId:l.itemId,employee,empCode,qty:l.qty,unitCost,returnedQty:0,lostQty:0,date,cycleMonths,dueDate:cycleMonths>0?addMonths(date,cycleMonths):'',notes,ts:Date.now()});
+      await addMovement(l.itemId,-l.qty,'custodyOut',no,`${employee} (${empCode})`,null,{key:no+'-'+l.itemId});
     }
-    toast(`اتسلّمت العهدة لـ ${employee}`);
-  },body=>{wireWhFilter(body,body.querySelector('form').whId)});
+    // older custody of the same person, recorded before codes existed, picks up the code too
+    for(const c of S.custody.filter(c=>!c.empCode&&String(c.employee||'').trim()===employee))await patch('custody',c.id,{empCode},'إضافة كود الموظف');
+    toast(`اتسلّمت العهدة لـ ${employee} (${empCode})`);
+  },body=>{const f=body.querySelector('form');wireWhFilter(body,f.whId);
+    const m=custodyEmpMap();
+    f.empCode.addEventListener('change',()=>{const n=m.byCode[f.empCode.value.trim().toUpperCase()];if(n&&!f.employee.value.trim())f.employee.value=n});
+    f.employee.addEventListener('change',()=>{const k=m.byName[f.employee.value.trim()];if(k&&!f.empCode.value.trim())f.empCode.value=k})});
 }
 function openCustody(id){
   const c=byId('custody',id);if(!c)return;const st=custodyStatus(c),due=custodyDueState(c),rem=custodyRemain(c);
   openDrawer(`عهدة ${c.no}`,statusbar([['out','مُسلّمة'],['closed','مقفولة']],st==='closed'?'closed':'out')+
-  `<div class="kv"><div><small>الموظف</small><b>${esc(c.employee)}</b></div><div><small>الصنف</small><b>${esc(itemName(c.itemId))}</b></div><div><small>الكمية</small><b>${num(c.qty,2)} ${esc(itemUnit(c.itemId))}</b></div><div><small>المتبقي عنده</small><b>${num(rem,2)} ${esc(itemUnit(c.itemId))}</b></div><div><small>قيمة الوحدة عند التسليم</small><b>${money(c.unitCost)}</b></div><div><small>القيمة الحالية</small><b>${money(c.unitCost*rem)}</b></div><div><small>تاريخ التسليم</small><b>${c.date}</b></div>${c.dueDate?`<div><small>تاريخ التجديد (كل ${c.cycleMonths} شهر)</small><b>${due?chip(c.dueDate,due):c.dueDate}</b></div>`:''}${c.returnedQty?`<div><small>اترجع سليم</small><b>${num(c.returnedQty,2)}</b></div>`:''}${c.lostQty?`<div><small>فقد/تلف</small><b>${num(c.lostQty,2)}</b></div>`:''}</div>
+  `<div class="kv"><div><small>الموظف</small><b>${esc(c.employee)}</b></div><div><small>كود الموظف</small><b class="code">${esc(c.empCode||'—')}</b></div><div><small>الصنف</small><b>${esc(itemName(c.itemId))}</b></div><div><small>الكمية</small><b>${num(c.qty,2)} ${esc(itemUnit(c.itemId))}</b></div><div><small>المتبقي عنده</small><b>${num(rem,2)} ${esc(itemUnit(c.itemId))}</b></div><div><small>قيمة الوحدة عند التسليم</small><b>${money(c.unitCost)}</b></div><div><small>القيمة الحالية</small><b>${money(c.unitCost*rem)}</b></div><div><small>تاريخ التسليم</small><b>${c.date}</b></div>${c.dueDate?`<div><small>تاريخ التجديد (كل ${c.cycleMonths} شهر)</small><b>${due?chip(c.dueDate,due):c.dueDate}</b></div>`:''}${c.returnedQty?`<div><small>اترجع سليم</small><b>${num(c.returnedQty,2)}</b></div>`:''}${c.lostQty?`<div><small>فقد/تلف</small><b>${num(c.lostQty,2)}</b></div>`:''}</div>
   ${c.notes?`<div class="note"><span>${esc(c.notes)}</span></div>`:''}
   ${histHtml(c)}
-  ${st==='active'?`<div class="actions"><span></span><button class="btn pri" data-a="custodySettle" data-id="${c.id}">تسوية العهدة</button></div>`:''}`);
+  <div class="actions"><span></span><button class="btn w" data-a="custodyEmp" data-id="${c.id}">تعديل بيانات الموظف</button>${st==='active'?`<button class="btn pri w" data-a="custodySettle" data-id="${c.id}">تسوية العهدة</button>`:''}</div>`);
+}
+// fix the employee name / code on a custody (e.g. old ones recorded before codes existed)
+function custodyEmpForm(id){
+  const c=byId('custody',id);if(!c)return;const m=custodyEmpMap();
+  openDrawer(`بيانات الموظف · عهدة ${c.no}`,`<form class="main"><div class="fg">
+    ${fld('كود الموظف','empCode',{value:c.empCode||m.byName[String(c.employee||'').trim()]||'',req:true,attrs:'dir="ltr" maxlength="20" autocomplete="off"'})}
+    ${fld('اسم الموظف','employee',{value:c.employee,req:true})}
+    ${sel('تطبيق على','scope',[['all','كل عُهد الموظف ده اللي من غير كود'],['one','العهدة دي بس']],'all',{full:true})}
+  </div>${formActions('احفظ')}</form>`,
+  async fd=>{const empCode=String(fd.get('empCode')||'').trim().toUpperCase(),employee=String(fd.get('employee')||'').trim();if(!empCode||!employee){toast('اكتب الاسم والكود','bad');return false}
+    const old=String(c.employee||'').trim();
+    const list=fd.get('scope')==='all'?S.custody.filter(x=>x.id===c.id||(!x.empCode&&String(x.employee||'').trim()===old)):[c];
+    for(const x of list)await patch('custody',x.id,{empCode,employee},'تعديل بيانات الموظف');
+    toast(`اتحدّثت ${list.length} عهدة`);setTimeout(()=>openCustody(c.id),50)});
 }
 function custodySettleForm(id){
   const c=byId('custody',id);if(!c)return;const rem=custodyRemain(c);if(rem<=0){toast('العهدة دي مقفولة خلاص','bad');return}
   openDrawer(`تسوية عهدة ${c.no}`,`<form class="main"><div class="fg">
-    <label class="f full"><span>الصنف</span><b>${esc(itemName(c.itemId))} · المتبقي عند ${esc(c.employee)}: ${num(rem,2)} ${esc(itemUnit(c.itemId))}</b></label>
+    <label class="f full"><span>الصنف</span><b>${esc(itemName(c.itemId))} · المتبقي عند ${esc(empLabel(c))}: ${num(rem,2)} ${esc(itemUnit(c.itemId))}</b></label>
     ${fld('الكمية','qty',{type:'number',value:rem,attrs:`step="any" min="0" max="${rem}"`,req:true})}
     ${sel('الحالة','st',[['good','سليمة: ترجع المخزون'],['damaged','تالفة: مترجعش المخزون'],['lost','مفقودة']],'good')}
     ${fld('التاريخ','date',{type:'date',value:today(),req:true})}
@@ -2002,7 +2029,7 @@ function custodySettleForm(id){
     const st=fd.get('st');
     const patchData=st==='good'?{returnedQty:(+c.returnedQty||0)+q}:{lostQty:(+c.lostQty||0)+q};
     await patch('custody',id,Object.assign({},patchData,{notes:fd.get('notes')}),st==='good'?`رجعت ${num(q,2)} سليمة`:st==='damaged'?`اتلفت ${num(q,2)}`:`فُقدت ${num(q,2)}`);
-    if(st==='good')await addMovement(c.itemId,q,'custodyRet',c.no,c.employee);
+    if(st==='good')await addMovement(c.itemId,q,'custodyRet',c.no,empLabel(c));
     toast('اتسجلت التسوية');closeDrawer();
   });
 }
@@ -3395,7 +3422,7 @@ const ACT={
   issueNew:d=>issueForm(d.id),issueBranch:d=>issueForm(d.id,'branch'),openIssue:d=>openIssue(d.id),editSale:d=>saleForm(d.branch,d.month),
   iretNew:d=>ireturnForm(d.id),openIret:d=>openIret(d.id),
   rretNew:d=>rreturnForm(d.id),openRret:d=>openRret(d.id),
-  custodyNew:()=>custodyForm(),openCustody:d=>openCustody(d.id),custodySettle:d=>custodySettleForm(d.id),
+  custodyNew:()=>custodyForm(),openCustody:d=>openCustody(d.id),custodySettle:d=>custodySettleForm(d.id),custodyEmp:d=>custodyEmpForm(d.id),
   addShip:()=>shipForm(),editShip:d=>shipForm(d.id),shipNext:d=>run(async()=>{await shipNext(d.id);if(!$('#drawer').hidden)openShip(d.id)}),
   jrnNew:()=>journalForm(),
   jrnAdd:()=>{const w=$('#jrnLines');if(w)w.insertAdjacentHTML('beforeend',jrnRowHtml(w._opts))},
@@ -3415,7 +3442,7 @@ function arm(b,fn){if(b.dataset.armed){delete b.dataset.armed;fn();return}const 
 // action -> module it belongs to; ':view' opens a record (read allowed if the module is visible)
 const ACT_MOD={jrnNew:'payments',toggleItem:'inv',roNew:'approve',roApply:'approve',roReject:'approve',addSupplier:'suppliers',editSupplier:'suppliers:view',autoCodeSup:'suppliers',xlImportSup:'suppliers',xlImportItems:'inv',addWh:'wh',editWh:'wh:view',seedWh:'wh',addDept:'dept',editDept:'dept:view',seedDept:'dept',addItem:'inv',editItem:'inv:view',move:'inv',addRfq:'rfqs',rfqFromItem:'rfqs',openRfq:'rfqs:view',award:'rfqs',setFx:'rfqs',delQuote:'rfqs',cancelRfq:'rfqs',paste:'rfqs',invite:'rfqs',copyInvite:'rfqs',
   addPo:'pos',openPo:'pos:view',editPo:'pos',sendPo:'pos',cancelPo:'pos',approvePo:'approve',rejectPo:'approve',receive:'grn',grnNew:'grn',openGrn:'grn:view',inspect:'qa',issueNew:'issue',issueBranch:'issue',openIssue:'issue:view',voidIssue:'issue',voidGrn:'grn',cancelIssue:'approve',cancelGrn:'approve',issueRedo:'issue',issueEdit:'issue',grnEdit:'grn',rvClose:'approve',rvExport:'approve',editSale:'sales:view',
-  iretNew:'iret',openIret:'iret:view',rretNew:'rret',openRret:'rret:view',custodyNew:'custody',openCustody:'custody:view',custodySettle:'custody',addShip:'ship',editShip:'ship',shipNext:'ship',openShip:'ship:view',settings:'admin',clearSample:'admin',wipeDemo:'admin',toggleMaintenance:'admin',setRole:'admin',delRole:'admin',addRole:'admin',dismissReq:'admin',approveDevice:'admin',exportXlsx:'reports',copyReport:'reports:view',openLedger:'inv:view',exportLedger:'reports',addCount:'count',openCount:'count:view',saveCount:'count',postCount:'count',cancelCount:'count',exportCountXlsx:'count:view',applyRevalPct:'reval',postReval:'reval',openReval:'reval:view',exportRevalXlsx:'reval:view',openBill:'bills:view',paySupplier:'payments',advancePayment:'payments',openPayment:'payments:view',openSupplierLedger:'bills:view',openingBalance:'bills',exportOpeningXlsx:'bills'};
+  iretNew:'iret',openIret:'iret:view',rretNew:'rret',openRret:'rret:view',custodyNew:'custody',openCustody:'custody:view',custodySettle:'custody',custodyEmp:'custody',addShip:'ship',editShip:'ship',shipNext:'ship',openShip:'ship:view',settings:'admin',clearSample:'admin',wipeDemo:'admin',toggleMaintenance:'admin',setRole:'admin',delRole:'admin',addRole:'admin',dismissReq:'admin',approveDevice:'admin',exportXlsx:'reports',copyReport:'reports:view',openLedger:'inv:view',exportLedger:'reports',addCount:'count',openCount:'count:view',saveCount:'count',postCount:'count',cancelCount:'count',exportCountXlsx:'count:view',applyRevalPct:'reval',postReval:'reval',openReval:'reval:view',exportRevalXlsx:'reval:view',openBill:'bills:view',paySupplier:'payments',advancePayment:'payments',openPayment:'payments:view',openSupplierLedger:'bills:view',openingBalance:'bills',exportOpeningXlsx:'bills'};
 const COL_MOD={suppliers:'suppliers',items:'inv',pos:'pos',shipments:'ship',warehouses:'wh',depts:'dept'};
 const actAllowed=(name,d)=>{let spec=name==='del'?COL_MOD[d.col]:ACT_MOD[name];if(!spec)return true;const[m,v]=spec.split(':');return v==='view'?(canSee(m)||canEditMod(m)):canEditMod(m)};
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const name=b.dataset.a,a=ACT[name];if(!a)return;
