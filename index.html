@@ -567,12 +567,20 @@ async function sendMentions(col,id,text){
   for(const u of mentionedIn(text)){try{await put('notifs',genNo('NTF'),{to:u.id,by:MY_ID(),col,recId:id,recNo:recLabel(col,d),text,ts:Date.now(),read:false});done.push(u.name)}catch(e){console.error('notif',e)}}
   return done;
 }
+// review-flow bells: returned → the person who entered the voucher; fixed → the reviewer who returned it
+async function rvNotify(col,id,to,kind,text){
+  if(!to||to===MY_ID())return;const d=byId(col,id);
+  try{await put('notifs',genNo('NTF'),{to,by:MY_ID(),col,recId:id,recNo:recLabel(col,d),text:text||'',kind,ts:Date.now(),read:false})}catch(e){console.error('notif',e)}
+}
+const rvFixedNotify=(col,cur)=>{if(cur&&rvOf(cur)==='returned'&&cur.returnedBy)return rvNotify(col,cur.id,cur.returnedBy,'fixed',cur.rvNote?'كانت الملاحظة: '+cur.rvNote:'')};
+const NT_VERB={returned:'رجّع لك للتصحيح',fixed:'صلّح ورجّع للمراجعة'};
+const ntVerb=n=>NT_VERB[n.kind]||'منشنك على';
 const myNotifs=()=>S.notifs.filter(n=>n.to===MY_ID()).sort((a,b)=>(b.ts||0)-(a.ts||0));
 const unreadNotifs=()=>myNotifs().filter(n=>!n.read);
 const NOTIF_OPEN=()=>Object.assign({},OPENER,{bills:'openBill',payments:'openPayment',counts:'openCount'});
 function notifsDrawer(){
   const L=myNotifs().slice(0,150),un=L.filter(n=>!n.read).length;
-  const row=n=>`<button type="button" class="nt-row${n.read?'':' un'}" data-a="notifOpen" data-id="${esc(n.id)}">${avatar(n.by)}<span class="nt-b"><span class="nt-h"><b>${whoH(n.by)}</b> منشنك على <b>${esc(n.recNo||'')}</b><time>${fmtTs(n.ts)}</time></span><span class="nt-t">${mentionHtml(n.text)}</span></span></button>`;
+  const row=n=>`<button type="button" class="nt-row${n.read?'':' un'}" data-a="notifOpen" data-id="${esc(n.id)}">${avatar(n.by)}<span class="nt-b"><span class="nt-h"><b>${whoH(n.by)}</b> ${ntVerb(n)} <b>${esc(n.recNo||'')}</b><time>${fmtTs(n.ts)}</time></span><span class="nt-t">${mentionHtml(n.text)}</span></span></button>`;
   openDrawer('التنبيهات',`<div class="actions"><span>${un?`${un} تنبيه جديد`:''}</span><span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-a="notifSound">${soundOn()?'🔔 صوت التنبيه: شغال':'🔕 صوت التنبيه: مقفول'}</button>${un?'<button class="btn" data-a="notifAllRead">علّم الكل مقروء</button>':''}</span></div><div class="nt-list">${L.map(row).join('')||'<p class="ch-empty">مفيش تنبيهات لسه. لما حد يكتب @اسمك في ملاحظة على إذن، هيوصلك هنا.</p>'}</div>`);
   setTimeout(refreshNames,0);
 }
@@ -594,7 +602,7 @@ function notifTick(){
   if(b){b.textContent=un.length>99?'99+':un.length;b.hidden=!un.length}
   const base=document.title.replace(/^\(\d+\+?\) /,'');document.title=(un.length?`(${un.length}) `:'')+base;
   if(!(mode==='local'||loaded.size===COLS.length))return;
-  if(seenNotif){const fresh=un.filter(n=>!seenNotif.has(n.id)&&n.by!==MY_ID());if(fresh.length){const n=fresh[0];playChime();toast(`${uLabel(n.by)} منشنك على ${n.recNo}: ${String(n.text).slice(0,60)}`)}}
+  if(seenNotif){const fresh=un.filter(n=>!seenNotif.has(n.id)&&n.by!==MY_ID());if(fresh.length){const n=fresh[0];playChime();toast(`${uLabel(n.by)} ${ntVerb(n)} ${n.recNo}${n.text?': '+String(n.text).slice(0,60):''}`)}}
   seenNotif=new Set(un.map(n=>n.id));
 }
 function statusbar(steps,cur,btns){return`<div class="o-sbar"><div class="o-btns w">${btns||''}</div><div class="o-steps" aria-label="المرحلة">${steps.map(([k,t])=>`<span class="${k===cur?'on':''}"${k===cur?' aria-current="step"':''}>${esc(t)}</span>`).join('')}</div></div>`}
@@ -1597,6 +1605,7 @@ async function saveIssueEdit(id,fd,lines,isBranch){
   const now=Date.now();
   await patch('issues',id,{dept,wo,date,by:fd.get('by'),notes:fd.get('notes'),lines:newLines,rv:'entered',editedAt:now,editedBy:me.id||'',
     rvLog:[...(cur.rvLog||[]),{from:rvOf(cur),to:'edited',by:me.id||'',at:now,before:snap(cur)}]},'اتعدّل بعد ملاحظة المراجع ورجع للمراجعة');
+  await rvFixedNotify('issues',cur);
   toast(`اتعدّل ${cur.no} ورجع للمراجعة`);
 }
 // receipts: header fields always (until posted); quantities/prices only while every lot is still waiting for QC
@@ -1710,7 +1719,8 @@ function grnEditForm(id){
     for(const l of added){const ino=genNo('INS');d.lines.push(l);
       await put('inspections',ino,Object.assign({no:ino,poId:cur.poId||'',poNo:cur.poNo||'',grn:cur.no,supplierId:d.supplierId||cur.supplierId,itemId:l.itemId,qty:l.qty,price:l.price,lot:d.lot||cur.lot,expiry:cur.expiry||'',date:d.date,status:'pending',ts:Date.now()},l.discPct?{discPct:l.discPct}:{}),'صنف اتضاف لإذن الاستلام '+cur.no)}
     d.rvLog=[...(cur.rvLog||[]),{from:rvOf(cur),to:'edited',by:me.id||'',at:d.editedAt,before:snap(cur)}];
-    await patch('grns',id,d,[rmIdx.length?`اتشال ${rmIdx.length} صنف`:'',added.length?`اتضاف ${added.length} صنف (راح للفحص)`:''].filter(Boolean).join(' · ')||'اتعدّل بعد ملاحظة المراجع ورجع للمراجعة');toast(`اتعدّل ${cur.no} ورجع للمراجعة`);
+    const prevG=Object.assign({},cur);
+    await patch('grns',id,d,[rmIdx.length?`اتشال ${rmIdx.length} صنف`:'',added.length?`اتضاف ${added.length} صنف (راح للفحص)`:''].filter(Boolean).join(' · ')||'اتعدّل بعد ملاحظة المراجع ورجع للمراجعة');await rvFixedNotify('grns',prevG);toast(`اتعدّل ${cur.no} ورجع للمراجعة`);
   },body=>{const w=body.querySelector('#lines');if(w)w.dataset.optional='1';wireWhFilter(body,body.querySelector('form.main').whId);grnLiveTotals(body,body.querySelector('form.main'))});
 }
 // returns: their quantities already moved stock through linked records, so only the paperwork fields are editable
@@ -1719,7 +1729,7 @@ function docHeaderEditForm(col,id){
   openDrawer(`تعديل ${x.no}`,`<form class="main">${x.rvNote?`<div class="note warn"><span><b>ملاحظة المراجع:</b> ${esc(x.rvNote)}</span></div>`:''}<p class="f full"><small>هنا بتتعدّل البيانات (رقم السند، التاريخ، الملاحظات). لو الكميات غلط، المدير يلغي الإذن ويتسجّل من جديد.</small></p><div class="fg">
     ${fld('رقم السند الورقي','paperNo',{value:x.paperNo||'',attrs:'dir="ltr"'})}${fld('التاريخ','date',{type:'date',value:x.date,req:true})}${area('ملاحظات','notes',x.notes||'')}</div>${formActions('احفظ التعديل وابعته للمراجعة')}</form>`,
   async fd=>{const cur=byId(col,id);if(closedGuard(fd.get('date')))return false;const now=Date.now();
-    await patch(col,id,{paperNo:String(fd.get('paperNo')||'').trim(),date:fd.get('date'),notes:fd.get('notes'),rv:'entered',editedAt:now,editedBy:me.id||'',rvLog:[...(cur.rvLog||[]),{from:rvOf(cur),to:'edited',by:me.id||'',at:now,before:snap(cur)}]},'اتعدّل بعد ملاحظة المراجع ورجع للمراجعة');toast(`اتعدّل ${cur.no} ورجع للمراجعة`)});
+    await patch(col,id,{paperNo:String(fd.get('paperNo')||'').trim(),date:fd.get('date'),notes:fd.get('notes'),rv:'entered',editedAt:now,editedBy:me.id||'',rvLog:[...(cur.rvLog||[]),{from:rvOf(cur),to:'edited',by:me.id||'',at:now,before:snap(cur)}]},'اتعدّل بعد ملاحظة المراجع ورجع للمراجعة');await rvFixedNotify(col,cur);toast(`اتعدّل ${cur.no} ورجع للمراجعة`)});
 }
 const EDIT_ACT={issues:'issueEdit',grns:'grnEdit',rreturns:'docEdit',ireturns:'docEdit'};
 const viewOfCol=col=>({issues:'issue',grns:'grn',rreturns:'rret',ireturns:'iret'})[col];
@@ -1735,7 +1745,10 @@ async function rvSet(col,id,to,note){
   // full, uncapped trail of every stage change: the error report (تقرير الأخطاء) is built from it
   d.rvLog=[...(x.rvLog||[]),Object.assign({from,to,by:me.id||'',at:now},note?{note}:{})];
   const txt={reviewed:'اتراجع',posted:from==='entered'?'اتعمد واترحّل (من غير مراجعة)':'اتعمد واترحّل',returned:'رجع للتصحيح: '+(note||''),entered:'اتصلّح ورجع للمراجعة'}[to];
+  const prev=Object.assign({},x);
   await patch(col,id,d,txt);
+  if(to==='returned')await rvNotify(col,id,prev.createdBy,'returned',note||'');
+  if(to==='entered')await rvFixedNotify(col,prev);
 }
 function rvBackForm(col,id){
   const x=byId(col,id);if(!x)return;
