@@ -573,8 +573,20 @@ const NOTIF_OPEN=()=>Object.assign({},OPENER,{bills:'openBill',payments:'openPay
 function notifsDrawer(){
   const L=myNotifs().slice(0,150),un=L.filter(n=>!n.read).length;
   const row=n=>`<button type="button" class="nt-row${n.read?'':' un'}" data-a="notifOpen" data-id="${esc(n.id)}">${avatar(n.by)}<span class="nt-b"><span class="nt-h"><b>${whoH(n.by)}</b> منشنك على <b>${esc(n.recNo||'')}</b><time>${fmtTs(n.ts)}</time></span><span class="nt-t">${mentionHtml(n.text)}</span></span></button>`;
-  openDrawer('التنبيهات',`${un?`<div class="actions"><span>${un} تنبيه جديد</span><button class="btn" data-a="notifAllRead">علّم الكل مقروء</button></div>`:''}<div class="nt-list">${L.map(row).join('')||'<p class="ch-empty">مفيش تنبيهات لسه. لما حد يكتب @اسمك في ملاحظة على إذن، هيوصلك هنا.</p>'}</div>`);
+  openDrawer('التنبيهات',`<div class="actions"><span>${un?`${un} تنبيه جديد`:''}</span><span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" data-a="notifSound">${soundOn()?'🔔 صوت التنبيه: شغال':'🔕 صوت التنبيه: مقفول'}</button>${un?'<button class="btn" data-a="notifAllRead">علّم الكل مقروء</button>':''}</span></div><div class="nt-list">${L.map(row).join('')||'<p class="ch-empty">مفيش تنبيهات لسه. لما حد يكتب @اسمك في ملاحظة على إذن، هيوصلك هنا.</p>'}</div>`);
   setTimeout(refreshNames,0);
+}
+// notification chime: synthesized with Web Audio (no sound file). Browsers only allow sound after the person has
+// clicked/typed on the page once, so the audio context is unlocked on the first interaction.
+let audioCtx=null;
+const soundOn=()=>{try{return localStorage.getItem('emdad_notif_sound')!=='off'}catch(e){return true}};
+function unlockAudio(){try{if(!audioCtx){const AC=window.AudioContext||window.webkitAudioContext;if(AC)audioCtx=new AC()}if(audioCtx&&audioCtx.state==='suspended')audioCtx.resume()}catch(e){}}
+['pointerdown','keydown','touchstart'].forEach(ev=>document.addEventListener(ev,unlockAudio,{passive:true}));
+function playChime(force){
+  if(!force&&!soundOn())return;try{unlockAudio();if(!audioCtx)return;const t0=audioCtx.currentTime;
+    [[880,0],[1318.5,0.16]].forEach(([f,d])=>{const o=audioCtx.createOscillator(),g=audioCtx.createGain();o.type='sine';o.frequency.value=f;
+      g.gain.setValueAtTime(0.0001,t0+d);g.gain.exponentialRampToValueAtTime(0.35,t0+d+0.02);g.gain.exponentialRampToValueAtTime(0.0001,t0+d+0.6);
+      o.connect(g).connect(audioCtx.destination);o.start(t0+d);o.stop(t0+d+0.65)})}catch(e){}
 }
 let seenNotif=null;
 function notifTick(){
@@ -582,7 +594,7 @@ function notifTick(){
   if(b){b.textContent=un.length>99?'99+':un.length;b.hidden=!un.length}
   const base=document.title.replace(/^\(\d+\+?\) /,'');document.title=(un.length?`(${un.length}) `:'')+base;
   if(!(mode==='local'||loaded.size===COLS.length))return;
-  if(seenNotif){const fresh=un.filter(n=>!seenNotif.has(n.id)&&n.by!==MY_ID());if(fresh.length){const n=fresh[0];toast(`${uLabel(n.by)} منشنك على ${n.recNo}: ${String(n.text).slice(0,60)}`)}}
+  if(seenNotif){const fresh=un.filter(n=>!seenNotif.has(n.id)&&n.by!==MY_ID());if(fresh.length){const n=fresh[0];playChime();toast(`${uLabel(n.by)} منشنك على ${n.recNo}: ${String(n.text).slice(0,60)}`)}}
   seenNotif=new Set(un.map(n=>n.id));
 }
 function statusbar(steps,cur,btns){return`<div class="o-sbar"><div class="o-btns w">${btns||''}</div><div class="o-steps" aria-label="المرحلة">${steps.map(([k,t])=>`<span class="${k===cur?'on':''}"${k===cur?' aria-current="step"':''}>${esc(t)}</span>`).join('')}</div></div>`}
@@ -3513,7 +3525,7 @@ const ACT={
   issueNew:d=>issueForm(d.id),issueBranch:d=>issueForm(d.id,'branch'),openIssue:d=>openIssue(d.id),editSale:d=>saleForm(d.branch,d.month),
   iretNew:d=>ireturnForm(d.id),openIret:d=>openIret(d.id),
   rretNew:d=>rreturnForm(d.id),openRret:d=>openRret(d.id),
-  custodyNew:()=>custodyForm(),openCustody:d=>openCustody(d.id),custodySettle:d=>custodySettleForm(d.id),custodyEmp:d=>custodyEmpForm(d.id),notifs:()=>notifsDrawer(),notifAllRead:()=>run(async()=>{for(const n of unreadNotifs())await patch('notifs',n.id,{read:true});notifsDrawer()}),notifOpen:d=>run(async()=>{const n=byId('notifs',d.id);if(!n)return;if(!n.read)await patch('notifs',n.id,{read:true});const op=NOTIF_OPEN()[n.col],m=CHAT_MOD[n.col];if(!op||!ACT[op]||!byId(n.col,n.recId)){toast('السجل ده مش متاح عندك. الرسالة: '+String(n.text).slice(0,80));notifsDrawer();return}if(m&&!canSee(m)&&!canEditMod(m)){toast('الشاشة دي مش ضمن صلاحياتك، بس الرسالة وصلتك هنا','bad');notifsDrawer();return}drawerRO=m?!canEditMod(m):false;ACT[op]({id:n.recId})}),
+  custodyNew:()=>custodyForm(),openCustody:d=>openCustody(d.id),custodySettle:d=>custodySettleForm(d.id),custodyEmp:d=>custodyEmpForm(d.id),notifs:()=>notifsDrawer(),notifSound:()=>{const on=!soundOn();try{localStorage.setItem('emdad_notif_sound',on?'on':'off')}catch(e){}if(on)playChime(true);toast(on?'صوت التنبيه اشتغل':'صوت التنبيه اتقفل');notifsDrawer()},notifAllRead:()=>run(async()=>{for(const n of unreadNotifs())await patch('notifs',n.id,{read:true});notifsDrawer()}),notifOpen:d=>run(async()=>{const n=byId('notifs',d.id);if(!n)return;if(!n.read)await patch('notifs',n.id,{read:true});const op=NOTIF_OPEN()[n.col],m=CHAT_MOD[n.col];if(!op||!ACT[op]||!byId(n.col,n.recId)){toast('السجل ده مش متاح عندك. الرسالة: '+String(n.text).slice(0,80));notifsDrawer();return}if(m&&!canSee(m)&&!canEditMod(m)){toast('الشاشة دي مش ضمن صلاحياتك، بس الرسالة وصلتك هنا','bad');notifsDrawer();return}drawerRO=m?!canEditMod(m):false;ACT[op]({id:n.recId})}),
   addShip:()=>shipForm(),editShip:d=>shipForm(d.id),shipNext:d=>run(async()=>{await shipNext(d.id);if(!$('#drawer').hidden)openShip(d.id)}),
   jrnNew:()=>journalForm(),
   jrnAdd:()=>{const w=$('#jrnLines');if(w)w.insertAdjacentHTML('beforeend',jrnRowHtml(w._opts))},
