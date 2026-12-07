@@ -1563,13 +1563,17 @@ const rvDocs=()=>RV_COLS.flatMap(col=>S[col].filter(x=>x.status!=='cancelled').m
 const rvParty=(col,x)=>col==='issues'||col==='ireturns'?(x.dept||'—'):x.status==='void'?'—':supName(x.supplierId);
 const rvPaper=(col,x)=>col==='issues'?(x.wo||''):(x.paperNo||(col==='grns'?x.dn:'')||'');
 const rvValue=(col,x)=>col==='rreturns'?(+x.value||0):sum(x.lines||[],l=>l.qty*(col==='grns'?l.price:l.cost));
+// separation of duties (2026-12-07): nobody reviews a voucher they entered or last corrected themselves; skipping review
+// straight to posting your own voucher is the owner's call only
+const ownWork=x=>!!(me&&me.id&&x&&(x.createdBy===me.id||x.editedBy===me.id));
 function rvBar(col,x){
   if(!x||x.status==='cancelled')return'';const st=rvOf(x),[l,t]=RV[st];
   const self=x.reviewedBy&&x.reviewedBy===x.createdBy;
   const who=st==='posted'?` · اترحّل بواسطة ${whoH(x.postedBy)} ${fmtTs(x.postedAt)}`:st==='reviewed'?` · راجعه ${whoH(x.reviewedBy)} ${fmtTs(x.reviewedAt)}${self?' '+chip('المراجع هو نفس اللي دخّله','warn'):''}`:'';
   const b=[];
-  if(st==='entered'&&canReview())b.push(`<button class="btn sm pri" data-a="rvSet" data-col="${col}" data-id="${x.id}" data-to="reviewed">اتراجع ✓</button>`);
-  if((st==='entered'||st==='reviewed')&&canPost())b.push(`<button class="btn sm${st==='reviewed'?' pri':''}" data-a="rvSet" data-col="${col}" data-id="${x.id}" data-to="posted">${st==='reviewed'?'اعتمد واترحّل':'اعتمد من غير مراجعة'}</button>`);
+  const own=ownWork(x);
+  if(st==='entered'&&canReview())b.push(own?chip(x.createdBy===me.id?'انت اللي دخّلته، مراجع تاني يراجعه':'انت اللي صلّحته، مراجع تاني يراجعه','mute'):`<button class="btn sm pri" data-a="rvSet" data-col="${col}" data-id="${x.id}" data-to="reviewed">اتراجع ✓</button>`);
+  if((st==='reviewed'||(st==='entered'&&!(own&&!me.owner)))&&canPost())b.push(`<button class="btn sm${st==='reviewed'?' pri':''}" data-a="rvSet" data-col="${col}" data-id="${x.id}" data-to="posted">${st==='reviewed'?'اعتمد واترحّل':'اعتمد من غير مراجعة'}</button>`);
   if((st==='entered'&&canReview())||(st==='reviewed'&&canPost()))b.push(`<button class="btn sm danger" data-a="rvBack" data-col="${col}" data-id="${x.id}">رجّعه للتصحيح</button>`);
   if(st==='returned'&&canFixDoc(col,x)&&x.status!=='void')b.push(`<button class="btn sm pri" data-a="${EDIT_ACT[col]}" data-col="${col}" data-id="${x.id}">عدّل الإذن ✎</button>`);
   if(st==='returned'&&(canEditMod(viewOfCol(col))||canReview()))b.push(`<button class="btn sm" data-a="rvSet" data-col="${col}" data-id="${x.id}" data-to="entered">مفيش تعديل، ابعته للمراجعة</button>`);
@@ -1738,6 +1742,8 @@ async function rvSet(col,id,to,note){
   if(to==='posted'&&!canPost())return;if(to==='reviewed'&&!canReview())return;
   if(to==='returned'&&!(from==='reviewed'?canPost():canReview()))return;
   if(to==='entered'&&!(canEditMod(viewOfCol(col))||canReview()))return;
+  if(to==='reviewed'&&ownWork(x)){toast(`${x.no}: ${x.createdBy===me.id?'انت اللي دخّلت':'انت اللي صلّحت'} الإذن ده، لازم مراجع تاني يراجعه`,'bad');return false}
+  if(to==='posted'&&from==='entered'&&ownWork(x)&&!me.owner){toast(`${x.no}: مينفعش تعتمد إذن انت اللي دخّلته من غير مراجعة`,'bad');return false}
   const now=Date.now(),d={rv:to};
   if(to==='reviewed')Object.assign(d,{reviewedBy:me.id||'',reviewedAt:now});
   if(to==='posted')Object.assign(d,{postedBy:me.id||'',postedAt:now},from==='entered'?{reviewedBy:x.reviewedBy||'',postSkippedReview:true}:{});
@@ -1749,6 +1755,7 @@ async function rvSet(col,id,to,note){
   await patch(col,id,d,txt);
   if(to==='returned')await rvNotify(col,id,prev.createdBy,'returned',note||'');
   if(to==='entered')await rvFixedNotify(col,prev);
+  return true;
 }
 function rvBackForm(col,id){
   const x=byId(col,id);if(!x)return;
@@ -3732,12 +3739,12 @@ const ACT={
   grnNew:()=>grnForm(),openGrn:d=>openGrn(d.id),
   voidIssue:d=>voidForm('issues',d.book?{book:d.book,from:d.from,to:d.to}:null),voidGrn:d=>voidForm('grns',d.from?{from:d.from,to:d.to}:null),
   cancelIssue:d=>cancelIssueForm(d.id),cancelGrn:d=>cancelGrnForm(d.id),issueRedo:d=>cancelIssueForm(d.id,true),
-  rvSet:(d,b)=>run(async()=>{b.disabled=true;await rvSet(d.col,d.id,d.to);toast(RV[d.to][0]);if(b.closest('#dBody'))ACT[RV_OPEN[d.col]]({id:d.id})}),
+  rvSet:(d,b)=>run(async()=>{b.disabled=true;if(await rvSet(d.col,d.id,d.to)!==true){b.disabled=false;return}toast(RV[d.to][0]);if(b.closest('#dBody'))ACT[RV_OPEN[d.col]]({id:d.id})}),
   rvBack:d=>rvBackForm(d.col,d.id),
   // GRN edit: × marks an existing line for removal (applied on save); pressing it again brings the line back
   grnRmLine:(d,b)=>{const row=b.closest('[data-gl]');if(!row)return;const h=row.querySelector('[name^=rm_]'),on=!h.value;h.value=on?'1':'';
     row.style.opacity=on?'.5':'';row.querySelectorAll('input[type=text]').forEach(x=>x.disabled=on||x.dataset.lock==='1');row.querySelector('.gl-rm').hidden=!on;b.textContent=on?'↺':'×';b.title=on?'رجّع الصنف':'شيل الصنف من الإذن'},issueEdit:d=>openIssueEdit(d.id),grnEdit:d=>grnEditForm(d.id),docEdit:d=>docHeaderEditForm(d.col,d.id),
-  rvBulk:(d,b)=>arm(b,()=>run(async()=>{b.disabled=true;const ks=String(d.k||'').split(',').filter(Boolean);let n=0;for(const k of ks){const[col,id]=k.split(':');const x=byId(col,id);if(!x||isPosted(x))continue;if(d.to==='reviewed'&&rvOf(x)!=='entered')continue;await rvSet(col,id,d.to);n++}toast(`${RV[d.to][0]}: ${n} إذن`)})),
+  rvBulk:(d,b)=>arm(b,()=>run(async()=>{b.disabled=true;const ks=String(d.k||'').split(',').filter(Boolean);let n=0,own=0;for(const k of ks){const[col,id]=k.split(':');const x=byId(col,id);if(!x||isPosted(x))continue;if(d.to==='reviewed'&&rvOf(x)!=='entered')continue;if(ownWork(x)&&(d.to==='reviewed'||!me.owner)){own++;continue}if(await rvSet(col,id,d.to)===true)n++}toast(`${RV[d.to][0]}: ${n} إذن${own?` · ${own} إذن انت اللي دخّلتهم أو صلّحتهم اتسابوا لمراجع تاني`:''}`,own&&!n?'bad':undefined)})),
   rvExport:(d,b)=>run(async()=>{b.disabled=true;try{await rvExport(d.m)}finally{b.disabled=false}}),
   rvClose:(d,b)=>arm(b,()=>run(async()=>{const v=($('#closeDate')||{}).value;if(!v){toast('اختار التاريخ','bad');return}
     const open=rvDocs().filter(x=>!isPosted(x.x)&&String(x.x.date||'')<=v);if(open.length){toast(`فيه ${open.length} إذن بتاريخ لحد ${v} لسه ما اترحّلش. اعتمدهم الأول`,'bad');return}
