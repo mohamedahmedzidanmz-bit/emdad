@@ -4,6 +4,16 @@
    (col, id, data) and realtime, so every user sees everyone else's changes live. */
 (function () {
   const C = window.EMDAD_CONFIG || {};
+  /* password-reset link: read the URL before supabase-js strips it. While a reset is pending the "new password" box must
+     stay up: supabase-js fires SIGNED_IN every time the tab comes back to the front (switching to Gmail, the phone
+     screen locking), and that used to hide the box and drop the person into the app on the OLD password. Kept in
+     sessionStorage so a reload of the same tab still asks for the new password. Seen live 2026-12-07 (reset loop). */
+  const RK = 'emdad-pw-recovery';
+  const hashQ = new URLSearchParams(location.hash.slice(1));
+  let recovering = hashQ.get('type') === 'recovery';
+  try { if (recovering) sessionStorage.setItem(RK, '1'); else recovering = sessionStorage.getItem(RK) === '1'; } catch (e) {}
+  const linkErr = hashQ.get('error_code') || hashQ.get('error');
+  const setRecovering = v => { recovering = v; try { v ? sessionStorage.setItem(RK, '1') : sessionStorage.removeItem(RK); } catch (e) {} };
   const configured = C.supabaseUrl && C.supabaseAnonKey && !/YOUR-/.test(C.supabaseUrl + C.supabaseAnonKey);
   const sb = configured && window.supabase ? window.supabase.createClient(C.supabaseUrl, C.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true } }) : null;
   window.emdadSupabase = sb;
@@ -50,11 +60,13 @@
       <b style="font-size:16px">${signup ? 'حساب جديد' : reset ? 'نسيت الباسورد' : newpw ? 'باسورد جديد' : 'تسجيل الدخول'}</b>${note}
       ${signup ? '<label>الاسم<input id="lgName" name="name" required autocomplete="name"></label>' : ''}
       ${newpw ? '' : '<label>الإيميل<input id="lgEmail" name="email" type="email" required autocomplete="email" dir="ltr"></label>'}
-      ${reset ? '' : `<label>الباسورد<input id="lgPw" name="pw" type="password" required minlength="6" autocomplete="${signup || newpw ? 'new-password' : 'current-password'}" dir="ltr"></label>`}
+      ${reset ? '' : `<label>${newpw ? 'الباسورد الجديد' : 'الباسورد'}<input id="lgPw" name="pw" type="password" required minlength="6" autocomplete="${signup || newpw ? 'new-password' : 'current-password'}" dir="ltr"></label>`}
+      ${newpw ? '<label>اكتبه تاني للتأكيد<input id="lgPw2" name="pw2" type="password" required minlength="6" autocomplete="new-password" dir="ltr"></label>' : ''}
       <button class="pri" type="submit">${signup ? 'اعمل الحساب' : reset ? 'ابعتلي لينك تغيير الباسورد' : newpw ? 'احفظ الباسورد' : 'دخول'}</button>
-      ${newpw ? '' : `<div class="lg-links">${mode === 'login' ? '<button type="button" data-m="signup">معنديش حساب</button><button type="button" data-m="reset">نسيت الباسورد</button>' : '<button type="button" data-m="login">رجوع لتسجيل الدخول</button>'}</div>`}
+      ${newpw ? '<div class="lg-links"><button type="button" data-x="cancelpw">إلغاء، هطلب لينك جديد</button></div>' : `<div class="lg-links">${mode === 'login' ? '<button type="button" data-m="signup">معنديش حساب</button><button type="button" data-m="reset">نسيت الباسورد</button>' : '<button type="button" data-m="login">رجوع لتسجيل الدخول</button>'}</div>`}
     </form>`;
     box.querySelectorAll('[data-m]').forEach(b => b.onclick = () => screen(b.dataset.m));
+    box.querySelectorAll('[data-x=cancelpw]').forEach(b => b.onclick = async () => { setRecovering(false); try { await sb.auth.signOut(); } catch (e) {} location.reload(); });
     const f = box.querySelector('#lgForm');
     setTimeout(() => { const el = f.querySelector('input'); if (el) el.focus(); }, 30);
     f.onsubmit = async e => {
@@ -64,6 +76,7 @@
       if (!newpw && !/^\S+@\S+\.\S+$/.test(email)) return screen(mode, 'اكتب إيميل صحيح.');
       if (!reset && pw.length < 6) return screen(mode, 'الباسورد لازم يكون 6 حروف أو أكتر.');
       if (signup && !name) return screen(mode, 'اكتب اسمك عشان التيم يعرف مين اللي سجّل.');
+      if (newpw && pw !== v('pw2')) return screen(mode, 'الباسوردين مش زي بعض. اكتبهم تاني.');
       btn.disabled = true;
       try {
         if (mode === 'login') {
@@ -80,18 +93,20 @@
         } else if (newpw) {
           const { error } = await sb.auth.updateUser({ password: pw });
           if (error) throw error;
+          setRecovering(false);
           box.hidden = true;
-        }
+          if (!session) { const { data } = await sb.auth.getSession(); if (data.session) signedIn(data.session); }        }
       } catch (err) {
         const m = String(err && err.message || '');
-        screen(mode, /Invalid login/i.test(m) ? 'الإيميل أو الباسورد غلط.' : /not confirmed/i.test(m) ? 'لسه ما أكدتش الإيميل. افتح رسالة التأكيد الأول.' : /already registered/i.test(m) ? 'الإيميل ده عليه حساب بالفعل. ادخل بيه.' : /rate limit/i.test(m) ? 'محاولات كتير. استنى شوية وجرّب تاني.' : 'حصلت مشكلة: ' + m);
+        screen(mode, newpw && /different from the old|same.*password/i.test(m) ? 'الباسورد الجديد لازم يبقى مختلف عن القديم.' : newpw && /session|jwt|expired/i.test(m) ? 'لينك تغيير الباسورد انتهى. ارجع لتسجيل الدخول واطلب لينك جديد.' : /Invalid login/i.test(m) ? 'الإيميل أو الباسورد غلط.' : /not confirmed/i.test(m) ? 'لسه ما أكدتش الإيميل. افتح رسالة التأكيد الأول.' : /already registered/i.test(m) ? 'الإيميل ده عليه حساب بالفعل. ادخل بيه.' : /rate limit/i.test(m) ? 'محاولات كتير. استنى شوية وجرّب تاني.' : 'حصلت مشكلة: ' + m);
       }
     };
   }
 
   async function signedIn(s) {
     session = s;
-    if (box) box.hidden = true;
+    if (recovering) domReady.then(() => screen('newpw', 'اكتب الباسورد الجديد مرتين واحفظه.', 'ok'));
+    else if (box) box.hidden = true;
     const u = s.user, meta = u.user_metadata || {};
     // partner role: every business collection this account loads comes from the scaled view
     // (docs_for_partner) instead of the real table - see loadCol. Reading their own roles row is
@@ -122,15 +137,15 @@
   if (!sb) { domReady.then(() => screen('setup')); }
   else {
     sb.auth.onAuthStateChange((ev, s) => {
-      if (ev === 'PASSWORD_RECOVERY') { domReady.then(() => screen('newpw', 'اكتب الباسورد الجديد.', 'ok')); return; }
+      if (ev === 'PASSWORD_RECOVERY') { setRecovering(true); if (s && !session) signedIn(s); else domReady.then(() => screen('newpw', 'اكتب الباسورد الجديد مرتين واحفظه.', 'ok')); return; }
       // signed back in after the session ran out mid-work: a different account means a clean reload,
       // the same account just drops the sign-in overlay so whatever form was open underneath is still there
       if (s && session && s.user.id !== session.user.id) { location.reload(); return; }
       if (s && !session) signedIn(s);
-      else if (s) { session = s; if (box && !box.hidden && ev === 'SIGNED_IN') { box.hidden = true; resyncAll(true); } }
+      else if (s) { session = s; if (box && !box.hidden && ev === 'SIGNED_IN' && !recovering) { box.hidden = true; resyncAll(true); } }
       if (ev === 'SIGNED_OUT' && session) location.reload();
     });
-    sb.auth.getSession().then(({ data }) => { if (data.session) { if (!session) signedIn(data.session); } else domReady.then(() => { if (!session) screen('login'); }); });
+    sb.auth.getSession().then(({ data }) => { if (data.session) { if (!session) signedIn(data.session); } else domReady.then(() => { if (session) return; setRecovering(false); screen('login', linkErr ? (/expired/i.test(linkErr) ? 'لينك تغيير الباسورد انتهى أو اتستخدم قبل كده. اطلب لينك جديد من «نسيت الباسورد» وافتح آخر إيميل بس.' : 'اللينك ده مش شغال. اطلب لينك جديد من «نسيت الباسورد».') : '', linkErr ? 'bad' : undefined); }); });
   }
 
   /* ---------- install as an app (Android, desktop Chrome / Edge; iPhone uses Share → Add to Home Screen) ---------- */
