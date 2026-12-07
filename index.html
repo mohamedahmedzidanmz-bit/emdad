@@ -2248,7 +2248,8 @@ async function billForAcceptedInspection(x,acc){
 function renderBills(){
   const totalDue=sum(S.bills,b=>Math.max(0,(+b.amount||0)-(+b.paid||0)));
   const overdue=S.bills.filter(b=>billStatus(b)!=='paid'&&b.dueDate&&b.dueDate<today());
-  const tools=seg('billsTab',[['bills','الفواتير'],['balances','أرصدة الموردين']]);
+  const tools=seg('billsTab',[['bills','الفواتير'],['balances','أرصدة الموردين'],['opening','أرصدة افتتاحية']]);
+  if(ui.billsTab==='opening')return renderOpeningTab(tools);
   if(ui.billsTab==='balances'){
     const sids=[...new Set(S.bills.map(b=>b.supplierId))];
     const rows=sids.map(sid=>({sid,due:supplierDue(sid),bills:S.bills.filter(b=>b.supplierId===sid).length,overdue:S.bills.filter(b=>b.supplierId===sid&&billStatus(b)!=='paid'&&b.dueDate&&b.dueDate<today()).length})).filter(x=>match(supName(x.sid))).sort((a,b)=>b.due-a.due);
@@ -2257,7 +2258,7 @@ function renderBills(){
     `<div class="kpis"><div class="kpi ${totalDue?'warn':''}"><small>إجمالي المستحق للموردين</small><b>${money(totalDue)}</b><span>${sids.length} مورد عليهم فواتير</span></div><div class="kpi ${overdue.length?'bad':''}"><small>فواتير متأخرة السداد</small><b>${overdue.length}</b></div></div>
     <section class="panel">${tbl(['المورد',['عدد الفواتير','num'],['متأخرة','num'],['الرصيد المستحق','num']],rows.map(row),'لسه مفيش موردين عليهم فواتير.',a=>money(sum(a,x=>x.due)))}</section>`;
   }
-  const list=S.bills.map(b=>({b,st:billStatus(b)})).filter(({b})=>match(b.no,supName(b.supplierId),b.grn)).sort((a,b)=>(b.b.date||'').localeCompare(a.b.date||''));
+  const list=S.bills.map(b=>({b,st:billStatus(b)})).filter(({b})=>match(b.no,supName(b.supplierId),b.grn,b.opening?'رصيد افتتاحي '+(b.notes||''):'',b.date)).sort((a,b)=>(b.b.date||'').localeCompare(a.b.date||''));
   const row=({b,st})=>{const[l,t]=BILL_ST[st];const rem=Math.max(0,(+b.amount||0)-(+b.paid||0));const late=st!=='paid'&&b.dueDate&&b.dueDate<today();return`<tr class="click" data-a="openBill" data-id="${b.id}"><td>${code(b.no)}${b.opening?' '+chip('رصيد افتتاحي','mute'):''}</td><td>${esc(supName(b.supplierId))}</td><td class="code">${b.date}</td><td class="code">${late?chip(b.dueDate,'bad'):b.dueDate||'—'}</td><td class="num">${money(b.amount)}</td><td class="num">${money(b.paid||0)}</td><td class="num">${money(rem)}</td><td>${chip(l,t)}</td></tr>`};
   return head('فواتير الموردين','بتتعمل تلقائي لما استلام يتقبل في فحص الجودة — فاتورة واحدة لكل إذن استلام، بتكبر كل ما صنف فيه يتفحص.',tools+searchBox('مورد، رقم فاتورة، أو إذن استلام')+`<button class="btn w" data-a="openingBalance">رصيد افتتاحي</button><button type="button" class="btn w" data-a="exportOpeningXlsx">تصدير قالب الأرصدة الافتتاحية</button><label class="btn w" style="cursor:pointer;margin:0">استيراد أرصدة من Excel<input type="file" id="openingFile" accept=".xlsx,.xls,.csv" style="display:none"></label>`)+
   `<div class="kpis"><div class="kpi ${totalDue?'warn':''}"><small>إجمالي المستحق للموردين</small><b>${money(totalDue)}</b><span>${S.bills.length} فاتورة</span></div><div class="kpi ${overdue.length?'bad':''}"><small>فواتير متأخرة السداد</small><b>${overdue.length}</b><span>فات ميعاد استحقاقها</span></div></div>
@@ -2374,21 +2375,65 @@ async function importOpeningFile(file){
   const header=rows[0].map(h=>String(h||'').trim());
   const codeIdx=header.indexOf('كود المورد'),nameIdx=header.indexOf('اسم المورد'),amtIdx=header.indexOf('المبلغ المستحق'),dateIdx=header.indexOf('تاريخ الرصيد'),noteIdx=header.indexOf('ملاحظات');
   if(nameIdx<0||amtIdx<0){toast('الملف لازم يكون نفس قالب «تصدير قالب الأرصدة الافتتاحية»','bad');return}
-  let matched=0,skipped=0;
-  for(const r of rows.slice(1)){
-    const amt=toNum(r[amtIdx]);if(!amt||amt<=0)continue;
+  // pass 1: read + check everything, write nothing. A date Excel typed as a real date arrives as a serial number
+  // (46356 = 2026-11-30) - stored raw it broke every date filter/sort (seen live 2026-12-07), so it's converted here.
+  const todo=[],bad=[];let skipped=0,dup=0;
+  rows.slice(1).forEach((r,i)=>{
+    const amt=toNum(r[amtIdx]);if(!amt||amt<=0)return;
     const code=codeIdx>=0?String(r[codeIdx]??'').trim():'',name=String(r[nameIdx]??'').trim();
     const sup=(code&&S.suppliers.find(s=>String(s.code||'').trim()===code))||S.suppliers.find(s=>s.name===name);
-    if(!sup){skipped++;continue}
-    const date=(dateIdx>=0&&String(r[dateIdx]||'').trim())||today();
-    const notes=(noteIdx>=0&&String(r[noteIdx]||'').trim())||'رصيد افتتاحي قبل استخدام إمداد';
-    const no=genNo('OPB');
-    await put('bills',no,{no,supplierId:sup.id,date,dueDate:date,amount:amt,paid:0,lines:[],opening:true,notes},'رصيد افتتاحي من ملف Excel');
-    matched++;
-  }
-  if(!matched){toast('مفيش ولا صف اتطابق مع مورد عنده مبلغ أكبر من صفر','bad');return}
-  toast(`اتسجل رصيد افتتاحي لـ ${matched} مورد${skipped?` (${skipped} صف من غير مورد متطابق)`:''}`);
+    if(!sup){skipped++;return}
+    const raw=dateIdx>=0?r[dateIdx]:'',date=raw===''||raw==null?today():xlDate(raw);
+    if(!date){bad.push(`صف ${i+2} (${name}): «${raw}»`);return}
+    if(S.bills.some(b=>b.opening&&b.supplierId===sup.id&&b.date===date&&Math.abs((+b.amount||0)-amt)<0.005)){dup++;return}
+    todo.push({sup,amt,date,notes:(noteIdx>=0&&String(r[noteIdx]||'').trim())||'رصيد افتتاحي قبل استخدام إمداد'});
+  });
+  if(bad.length){toast('التاريخ مش مفهوم في: '+bad.slice(0,3).join('، ')+(bad.length>3?` و${bad.length-3} غيرهم`:'')+'. اكتبه بالشكل 30/11/2026','bad');return}
+  if(!todo.length){toast(dup?`كل الأرصدة دي متسجلة قبل كده بنفس التاريخ والمبلغ (${dup} مورد)، مفيش حاجة اتضافت`:'مفيش ولا صف اتطابق مع مورد عنده مبلغ أكبر من صفر','bad');return}
+  const dates=[...new Set(todo.map(t=>t.date))].sort();
+  if(!confirm(`هيتسجل رصيد افتتاحي لـ ${todo.length} مورد بإجمالي ${money(sum(todo,t=>t.amt))}\nبتاريخ ${dates.length>2?dates[0]+' لـ '+dates[dates.length-1]:dates.join(' و ')}${dup?`\n(${dup} مورد متسجلين قبل كده بنفس التاريخ والمبلغ، هيتسابوا)`:''}${skipped?`\n(${skipped} صف من غير مورد متطابق)`:''}\n\nمتأكد من التاريخ والمبالغ؟`))return;
+  const batch=genNo('OPI');
+  for(const t of todo){const no=genNo('OPB');
+    await put('bills',no,{no,supplierId:t.sup.id,date:t.date,dueDate:t.date,amount:t.amt,paid:0,lines:[],opening:true,opBatch:batch,notes:t.notes},'رصيد افتتاحي من ملف Excel')}
+  toast(`اتسجل رصيد افتتاحي لـ ${todo.length} مورد. تقدر تراجعه أو تحذفه من «فواتير الموردين ← أرصدة افتتاحية»`);
   schedule();
+}
+// Excel cell → yyyy-mm-dd: real date, Excel serial number, 30/11/2026 or 2026-11-30; null when it can't be read
+function xlDate(v){
+  const ok=(y,m,d)=>{const t=new Date(Date.UTC(+y,+m-1,+d));return t.getUTCFullYear()===+y&&t.getUTCMonth()===+m-1&&t.getUTCDate()===+d?`${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`:null};
+  if(v instanceof Date&&!isNaN(v))return ok(v.getFullYear(),v.getMonth()+1,v.getDate());
+  const s=String(v).trim();
+  if(/^\d{4,5}(\.\d+)?$/.test(s)){const n=+s;if(n<30000||n>80000)return null;const t=new Date(Math.round((n-25569)*864e5));return ok(t.getUTCFullYear(),t.getUTCMonth()+1,t.getUTCDate())}
+  let m=s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);if(m)return ok(m[1],m[2],m[3]);
+  m=s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);if(m)return ok(m[3],m[2],m[1]);
+  return null;
+}
+/* opening balances: grouped by the upload they came from (opBatch; older rows by uploader + minute), each one and
+   each whole upload can be deleted while nothing has been paid on it. Deleting writes an audit row first. */
+const canDelOpening=b=>b&&b.opening&&!(+b.paid>0)&&canEditMod('bills');
+function openingGroups(){
+  const g=new Map();
+  S.bills.filter(b=>b.opening).forEach(b=>{const k=b.opBatch||`${b.createdBy||''}|${b.date}|${Math.floor((+b.createdAt||0)/6e5)}`;
+    if(!g.has(k))g.set(k,{k,bills:[],date:b.date,by:b.createdBy,at:+b.createdAt||0});const x=g.get(k);x.bills.push(b);x.at=Math.min(x.at||Infinity,+b.createdAt||Infinity)});
+  return[...g.values()].sort((a,b)=>(b.at||0)-(a.at||0));
+}
+function renderOpeningTab(tools){
+  const G=openingGroups(),all=G.flatMap(x=>x.bills).filter(b=>match(b.no,supName(b.supplierId),b.notes,b.date));
+  const gRow=x=>{const tot=sum(x.bills,b=>+b.amount||0),paid=x.bills.some(b=>+b.paid>0),badD=x.bills.some(b=>!/^\d{4}-\d{2}-\d{2}$/.test(b.date||''));
+    return`<tr><td class="code">${badD?chip(esc(x.date)+' تاريخ غلط','bad'):esc(x.date)}</td><td class="num">${x.bills.length}</td><td class="num"><b>${money(tot)}</b></td><td>${whoH(x.by)}</td><td class="code">${x.at?fmtTs(x.at):'—'}</td><td>${paid?chip('عليها سداد','mute'):canEditMod('bills')?`<button class="btn" data-a="delOpeningBatch" data-id="${esc(x.k)}" style="color:var(--bad)">احذف الرفعة دي كلها</button>`:''}</td></tr>`};
+  const row=b=>`<tr><td class="click" data-a="openBill" data-id="${b.id}">${code(b.no)}</td><td>${esc(supName(b.supplierId))}</td><td class="code">${esc(b.date)}</td><td class="num">${money(b.amount)}</td><td class="num">${money(b.paid||0)}</td><td>${whoH(b.createdBy)}</td><td>${canDelOpening(b)?`<button class="btn" data-a="delOpening" data-id="${b.id}" style="color:var(--bad)">احذف</button>`:''}</td></tr>`;
+  return head('فواتير الموردين','الأرصدة الافتتاحية اللي اترفعت، مقسمة حسب كل رفعة. أي رصيد مفيش عليه سداد ينفع يتحذف هو أو الرفعة كلها.',tools+searchBox('مورد، رقم، أو تاريخ'))+
+  `<h3 class="sec">الرفعات</h3><section class="panel">${tbl(['تاريخ الرصيد',['عدد الموردين','num'],['الإجمالي','num'],'رفعها','وقت الرفع',''],G.map(gRow),'مفيش أرصدة افتتاحية متسجلة.')}</section>
+  <h3 class="sec">كل الأرصدة الافتتاحية</h3><section class="panel">${tbl(['الرقم','المورد','تاريخ الرصيد',['المبلغ','num'],['المسدد','num'],'سجّله',''],all.map(row),'مفيش نتايج.',a=>money(sum(a,b=>+b.amount||0)))}</section>`;
+}
+async function delOpeningBills(list,label){
+  list=list.filter(canDelOpening);if(!list.length){toast('مفيش حاجة ينفع تتحذف هنا (عليها سداد أو مش من صلاحياتك)','bad');return}
+  if(!confirm(`${label}\n${list.length} رصيد افتتاحي بإجمالي ${money(sum(list,b=>+b.amount||0))} هيتحذفوا نهائي ومش هيرجعوا (هيفضل سطر في سجل التعديلات بس).\nمتأكد؟`))return;
+  let n=0;for(const b of list){
+    if(mode==='live')await db.collection('audit').doc(genNo('AUD')).set({col:'bills',recId:b.id,t:Date.now(),u:me.id||'',a:`حذف رصيد افتتاحي: ${supName(b.supplierId)} · ${money(b.amount)} · بتاريخ ${b.date}`});
+    await remove('bills',b.id);n++}
+  if(!$('#drawer').hidden)closeDrawer();
+  toast(`اتحذف ${n} رصيد افتتاحي`);
 }
 document.addEventListener('change',e=>{
   if(e.target.id!=='openingFile'||!e.target.files[0])return;
@@ -2416,6 +2461,7 @@ function openBill(id){
   const net=hasAdj?billNet(b):null;
   const canAdj=hasAdj&&canEditMod('bills'),canLineDisc=['admin','manager','purchasing'].includes(myRole());
   openDrawer(`فاتورة ${b.no}`,`<div class="kv"><div><small>المورد</small><b>${esc(supName(b.supplierId))}</b></div><div><small>التاريخ</small><b>${b.date}</b></div><div><small>تاريخ الاستحقاق</small><b>${b.dueDate||'—'}</b></div><div><small>إذن الاستلام</small><b>${b.grn?code(b.grn):'—'}</b></div>${net?`<div><small>إجمالي الأصناف</small><b>${money(net.subtotal)}</b></div>${net.lineDiscAmt?`<div><small>خصم على أصناف</small><b>${money(net.lineDiscAmt)}</b></div>`:''}${net.discountAmt?`<div><small>خصم على الفاتورة (مكتسب)</small><b>${net.pct?`${num(net.pct,2)}% `:''}${money(net.discountAmt)}</b></div>`:''}${net.taxAmt?`<div><small>الضريبة (${num(net.taxPct,2)}%)</small><b>${money(net.taxAmt)}</b></div>`:''}${net.delivery?`<div><small>توصيل (على المورد)</small><b>${money(net.delivery)}</b></div>`:''}${net.loading?`<div><small>تعتيق (للعمال)</small><b>${money(net.loading)}</b></div>`:''}`:''}<div><small>القيمة المستحقة</small><b>${money(b.amount)}</b></div><div><small>المسدد</small><b>${money(b.paid||0)}</b></div><div><small>المتبقي</small><b>${money(rem)}</b></div><div><small>الحالة</small><b>${chip(l,t)}</b></div></div>
+  ${b.opening?`<div class="actions"><span>${chip('رصيد افتتاحي','mute')} ${esc(b.notes||'')}</span>${canDelOpening(b)?`<button class="btn" data-a="delOpening" data-id="${b.id}" style="color:var(--bad)">احذف الرصيد الافتتاحي ده</button>`:''}</div>`:''}
   <div class="panel">${tbl(['الصنف',['الكمية','num'],['سعر الوحدة','num'],['خصم %','num'],['القيمة بعد الخصم','num']],(b.lines||[]).map(x=>`<tr><td>${esc(itemName(x.itemId))}</td><td class="num">${num(x.qty,2)} ${esc(itemUnit(x.itemId))}</td><td class="num">${money(x.price)}</td><td class="num">${+x.discPct?num(x.discPct,2)+'%':'—'}</td><td class="num">${money(x.qty*x.price*(1-Math.min(100,+x.discPct||0)/100))}</td></tr>`),'—')}</div>
   ${histHtml(b)}
   ${canAdj?`<h3 class="sec w">خصومات ومصاريف الفاتورة</h3><form id="billAdjForm" class="w">
@@ -3579,6 +3625,8 @@ const ACT={
     const b=$('#dBody');if(b&&d.sid)b.insertAdjacentHTML('afterbegin',`<div style="margin-bottom:8px"><button type="button" class="btn sm" data-a="openSupplierLedger" data-id="${esc(d.sid)}">‹ رجوع لكشف حساب ${esc(supName(d.sid))}</button></div>`)},
   openSupplierLedger:d=>openSupplierLedger(d.id),
   openingBalance:d=>openingBalanceForm(d&&d.id),
+  delOpening:d=>{const b=byId('bills',d.id);if(b)run(()=>delOpeningBills([b],`حذف الرصيد الافتتاحي ${b.no} (${supName(b.supplierId)}، بتاريخ ${b.date})`))},
+  delOpeningBatch:d=>{const x=openingGroups().find(g=>g.k===d.id);if(x)run(()=>delOpeningBills(x.bills,`حذف رفعة الأرصدة الافتتاحية بتاريخ ${x.date} (رفعها ${uLabel(x.by)})`))},
   exportOpeningXlsx:(d,b)=>run(async()=>{b.disabled=true;try{await exportOpeningXlsx()}finally{b.disabled=false}}),
   exportPjrn:(d,b)=>run(async()=>{b.disabled=true;try{await exportPjrn()}finally{b.disabled=false}}),
   exportLedger:(d,b)=>run(async()=>{
@@ -3650,7 +3698,7 @@ function arm(b,fn){if(b.dataset.armed){delete b.dataset.armed;fn();return}const 
 // action -> module it belongs to; ':view' opens a record (read allowed if the module is visible)
 const ACT_MOD={jrnNew:'payments',toggleItem:'inv',roNew:'approve',roApply:'approve',roReject:'approve',addSupplier:'suppliers',editSupplier:'suppliers:view',autoCodeSup:'suppliers',xlImportSup:'suppliers',xlImportItems:'inv',addWh:'wh',editWh:'wh:view',seedWh:'wh',addDept:'dept',editDept:'dept:view',seedDept:'dept',addItem:'inv',editItem:'inv:view',move:'inv',addRfq:'rfqs',rfqFromItem:'rfqs',openRfq:'rfqs:view',award:'rfqs',setFx:'rfqs',delQuote:'rfqs',cancelRfq:'rfqs',paste:'rfqs',invite:'rfqs',copyInvite:'rfqs',
   addPo:'pos',openPo:'pos:view',editPo:'pos',sendPo:'pos',cancelPo:'pos',approvePo:'approve',rejectPo:'approve',receive:'grn',grnNew:'grn',openGrn:'grn:view',inspect:'qa',issueNew:'issue',issueBranch:'issue',openIssue:'issue:view',voidIssue:'issue',voidGrn:'grn',cancelIssue:'approve',cancelGrn:'approve',issueRedo:'issue',issueEdit:'issue',grnEdit:'grn',rvClose:'approve',rvExport:'approve',editSale:'sales:view',
-  iretNew:'iret',openIret:'iret:view',rretNew:'rret',openRret:'rret:view',custodyNew:'custody',openCustody:'custody:view',custodySettle:'custody',custodyEmp:'custody',addShip:'ship',editShip:'ship',shipNext:'ship',openShip:'ship:view',settings:'admin',clearSample:'admin',wipeDemo:'admin',toggleMaintenance:'admin',setRole:'admin',delRole:'admin',addRole:'admin',dismissReq:'admin',approveDevice:'admin',exportXlsx:'reports',copyReport:'reports:view',openLedger:'inv:view',exportLedger:'reports',addCount:'count',openCount:'count:view',saveCount:'count',postCount:'count',cancelCount:'count',exportCountXlsx:'count:view',applyRevalPct:'reval',postReval:'reval',openReval:'reval:view',exportRevalXlsx:'reval:view',openBill:'bills:view',paySupplier:'payments',advancePayment:'payments',openPayment:'payments:view',openSupplierLedger:'bills:view',openingBalance:'bills',exportOpeningXlsx:'bills',exportPjrn:'bills:view'};
+  iretNew:'iret',openIret:'iret:view',rretNew:'rret',openRret:'rret:view',custodyNew:'custody',openCustody:'custody:view',custodySettle:'custody',custodyEmp:'custody',addShip:'ship',editShip:'ship',shipNext:'ship',openShip:'ship:view',settings:'admin',clearSample:'admin',wipeDemo:'admin',toggleMaintenance:'admin',setRole:'admin',delRole:'admin',addRole:'admin',dismissReq:'admin',approveDevice:'admin',exportXlsx:'reports',copyReport:'reports:view',openLedger:'inv:view',exportLedger:'reports',addCount:'count',openCount:'count:view',saveCount:'count',postCount:'count',cancelCount:'count',exportCountXlsx:'count:view',applyRevalPct:'reval',postReval:'reval',openReval:'reval:view',exportRevalXlsx:'reval:view',openBill:'bills:view',paySupplier:'payments',advancePayment:'payments',openPayment:'payments:view',openSupplierLedger:'bills:view',openingBalance:'bills',delOpening:'bills',delOpeningBatch:'bills',exportOpeningXlsx:'bills',exportPjrn:'bills:view'};
 const COL_MOD={suppliers:'suppliers',items:'inv',pos:'pos',shipments:'ship',warehouses:'wh',depts:'dept'};
 const actAllowed=(name,d)=>{let spec=name==='del'?COL_MOD[d.col]:ACT_MOD[name];if(!spec)return true;const[m,v]=spec.split(':');return v==='view'?(canSee(m)||canEditMod(m)):canEditMod(m)};
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const name=b.dataset.a,a=ACT[name];if(!a)return;
