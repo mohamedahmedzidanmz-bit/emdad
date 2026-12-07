@@ -2629,7 +2629,72 @@ function openPayment(id){
   openDrawer(`${p.advance?'دفعة مقدمة':'سداد'} ${p.no}`,`<div class="kv"><div><small>المورد</small><b>${esc(supName(p.supplierId))}</b></div><div><small>التاريخ</small><b>${p.date}</b></div><div><small>الطريقة</small><b>${PAY_METHOD[p.method]||p.method}</b></div><div><small>المرجع</small><b>${esc(p.ref||'—')}</b></div><div><small>المبلغ</small><b>${money(p.amount)}</b></div>${p.advance?`<div><small>لسه مش مخصص لفاتورة</small><b>${money(Math.max(0,(+p.amount||0)-sum(p.alloc||[],a=>+a[1]||0)))}</b></div>`:''}</div>
   <div class="panel">${tbl(['الفاتورة',['المبلغ المخصص','num']],(p.alloc||[]).map(([bid,amt])=>{const b=byId('bills',bid);return`<tr><td>${b?code(b.no):bid}</td><td class="num">${money(amt)}</td></tr>`}),p.advance?'لسه ما اتخصصتش لأي فاتورة.':'—')}</div>
   ${p.notes?`<div class="note"><span>${esc(p.notes)}</span></div>`:''}
+  ${canEditMod('payments')?`<div class="actions"><button class="btn" data-a="cancelPayment" data-id="${p.id}" style="color:var(--bad)">إلغاء السداد</button><button class="btn pri" data-a="editPayment" data-id="${p.id}">تعديل</button></div>`:''}
   ${histHtml(p)}`);
+}
+/* editing / cancelling a payment (2026-12-07). Only date/method/ref/notes changed → a plain update. Amount or supplier
+   changed → what this payment had taken off each bill is given back first, then the new amount is spread again over the
+   (new) supplier's oldest open bills, same rule as a new payment; anything above what's owed stays on the payment as
+   an unallocated advance (advanceLeft() already counts that). An advance payment stays an advance. Cancel = give
+   back the allocations, write an audit line, delete the payment. */
+async function unallocPayment(p,why){
+  for(const[bid,take]of(p.alloc||[])){const b=byId('bills',bid);if(!b)continue;
+    await patch('bills',bid,{paid:Math.max(0,Math.round(((+b.paid||0)-(+take||0))*100)/100)},`${why} ${p.no}: رجوع ${money(take)}`)}
+}
+function allocFor(sid,amt,self){
+  const open=S.bills.filter(b=>b.supplierId===sid&&billStatus(b)!=='paid').sort((a,b)=>(a.dueDate||a.date||'').localeCompare(b.dueDate||b.date||''));
+  // the payment being edited still sits in S with its old numbers: its own unallocated part must not count against the due
+  const own=self&&self.supplierId===sid&&self.advance?Math.max(0,(+self.amount||0)-sum(self.alloc||[],a=>+a[1]||0)):0;
+  let left=Math.min(amt,Math.max(0,supplierDue(sid)+own));const alloc=[];
+  for(const b of open){if(left<=0.004)break;const rem=Math.max(0,(+b.amount||0)-(+b.paid||0));const take=Math.round(Math.min(rem,left)*100)/100;if(take<=0)continue;alloc.push([b.id,take]);left=Math.round((left-take)*100)/100}
+  return alloc;
+}
+function editPaymentForm(id){
+  const p=byId('payments',id);if(!p||!canEditMod('payments'))return;
+  if(closedGuard(p.date))return;
+  openDrawer(`تعديل ${p.advance?'دفعة مقدمة':'سداد'} ${p.no}`,`<form class="main"><div class="fg">
+    ${sel('المورد','supplierId',S.suppliers.map(s=>[s.id,s.name]),p.supplierId,{full:true,req:true})}
+    ${fld('التاريخ','date',{type:'date',value:p.date,req:true})}
+    ${fld('المبلغ (ج.م)','amount',{type:'text',value:p.amount,attrs:'inputmode="decimal" data-calc="1"',req:true,full:true,hint:p.advance?'دفعة مقدمة: بتفضل مش مربوطة بفاتورة.':'لو المبلغ أو المورد اتغير، اللي اتخصم من الفواتير بيرجع ويتوزع تاني على أقدم الفواتير المستحقة. لو المبلغ أكبر من المستحق، الزيادة بتفضل دفعة مقدمة.'})}
+    ${sel('الطريقة','method',Object.entries(PAY_METHOD),p.method)}
+    ${fld('رقم مرجعي (شيك/تحويل)','ref',{value:p.ref||'',attrs:'dir="ltr"'})}
+    ${area('ملاحظات','notes',p.notes||'')}
+    ${area('سبب التعديل','why','')}
+  </div>${formActions('احفظ التعديل')}</form>`,
+  async fd=>{
+    const cur=byId('payments',id);if(!cur)return;
+    const sid=fd.get('supplierId'),date=fd.get('date'),amt=Math.round(toNum(fd.get('amount'))*100)/100,why=String(fd.get('why')||'').trim();
+    if(!sid){toast('اختار المورد','bad');return false}
+    if(!(amt>0)){toast('اكتب مبلغ أكبر من صفر','bad');return false}
+    if(!why){toast('اكتب سبب التعديل','bad');return false}
+    if(closedGuard(date))return false;
+    const moneyChanged=sid!==cur.supplierId||Math.abs(amt-(+cur.amount||0))>0.004;
+    const chg=[sid!==cur.supplierId?`المورد: ${supName(cur.supplierId)} ← ${supName(sid)}`:'',Math.abs(amt-(+cur.amount||0))>0.004?`المبلغ: ${money(cur.amount)} ← ${money(amt)}`:'',date!==cur.date?`التاريخ: ${cur.date} ← ${date}`:'',fd.get('method')!==cur.method?`الطريقة: ${PAY_METHOD[cur.method]||cur.method} ← ${PAY_METHOD[fd.get('method')]}`:'',(fd.get('ref')||'')!==(cur.ref||'')?`المرجع: ${cur.ref||'—'} ← ${fd.get('ref')||'—'}`:''].filter(Boolean);
+    if(!chg.length&&(fd.get('notes')||'')===(cur.notes||'')){toast('مفيش حاجة اتغيرت','bad');return false}
+    if(moneyChanged&&!confirm(`${chg.join('\n')}\n\nاللي السداد ده كان خاصمه من الفواتير هيرجع، والمبلغ الجديد هيتوزع تاني. متأكد؟`))return false;
+    const upd={supplierId:sid,date,amount:amt,method:fd.get('method'),ref:String(fd.get('ref')||'').trim(),notes:fd.get('notes'),editedAt:Date.now(),editedBy:me.id||''};
+    const act=`تعديل: ${chg.join(' · ')||'الملاحظات'} · السبب: ${why}`;
+    if(moneyChanged){
+      await unallocPayment(cur,'تعديل السداد');
+      if(cur.advance&&!(cur.alloc||[]).length){upd.alloc=[]}
+      else{const alloc=allocFor(sid,amt,cur);upd.alloc=alloc;const taken=sum(alloc,a=>a[1]);upd.advance=amt-taken>0.004;
+        for(const[bid,take]of alloc){const b=byId('bills',bid);await patch('bills',bid,{paid:Math.round(((+b.paid||0)+take)*100)/100},`سداد ${money(take)} بإذن ${cur.no} (بعد التعديل)`)}}
+    }
+    await patch('payments',id,upd,act);
+    toast(`اتعدّل ${cur.no}${upd.advance&&!cur.advance?` · ${money(amt-sum(upd.alloc,a=>a[1]))} زيادة عن المستحق بقت دفعة مقدمة`:''}`);
+    setTimeout(()=>openPayment(id),50);
+  });
+}
+async function cancelPayment(id){
+  const p=byId('payments',id);if(!p||!canEditMod('payments'))return;
+  if(closedGuard(p.date))return;
+  const why=prompt(`إلغاء ${p.advance?'الدفعة المقدمة':'السداد'} ${p.no}\n${supName(p.supplierId)} · ${money(p.amount)} · بتاريخ ${p.date}\n\nالمبلغ ده هيرجع مستحق على المورد تاني، والسداد هيتشال من اليومية نهائي (هيفضل سطر في سجل التعديلات).\nاكتب سبب الإلغاء:`);
+  if(why==null)return;if(!why.trim()){toast('لازم تكتب سبب الإلغاء','bad');return}
+  await unallocPayment(p,'إلغاء السداد');
+  if(mode==='live')await db.collection('audit').doc(genNo('AUD')).set({col:'payments',recId:p.id,t:Date.now(),u:me.id||'',a:`إلغاء سداد ${p.no}: ${supName(p.supplierId)} · ${money(p.amount)} · بتاريخ ${p.date} · ${PAY_METHOD[p.method]||p.method}${p.ref?' · '+p.ref:''} · السبب: ${why.trim()}`});
+  await remove('payments',p.id);
+  if(!$('#drawer').hidden)closeDrawer();
+  toast(`اتلغى ${p.no} ورجع ${money(p.amount)} مستحق على ${supName(p.supplierId)}`);
 }
 
 function inspectForm(id){
@@ -3619,6 +3684,8 @@ const ACT={
   paySupplier:d=>paySupplierForm(d&&d.id),
   advancePayment:d=>advancePaymentForm(d&&d.id),
   openPayment:d=>openPayment(d.id),
+  editPayment:d=>editPaymentForm(d.id),
+  cancelPayment:d=>run(()=>cancelPayment(d.id)),
   ledOpen:d=>{const m={grns:['grn',openGrn],rreturns:['rret',openRret],payments:['payments',openPayment],bills:['bills',openBill]}[d.col];if(!m)return;
     if(!byId(d.col,d.id)){toast('السند ده مش موجود','bad');return}
     drawerRO=!canEditMod(m[0]);m[1](d.id);
@@ -3698,7 +3765,7 @@ function arm(b,fn){if(b.dataset.armed){delete b.dataset.armed;fn();return}const 
 // action -> module it belongs to; ':view' opens a record (read allowed if the module is visible)
 const ACT_MOD={jrnNew:'payments',toggleItem:'inv',roNew:'approve',roApply:'approve',roReject:'approve',addSupplier:'suppliers',editSupplier:'suppliers:view',autoCodeSup:'suppliers',xlImportSup:'suppliers',xlImportItems:'inv',addWh:'wh',editWh:'wh:view',seedWh:'wh',addDept:'dept',editDept:'dept:view',seedDept:'dept',addItem:'inv',editItem:'inv:view',move:'inv',addRfq:'rfqs',rfqFromItem:'rfqs',openRfq:'rfqs:view',award:'rfqs',setFx:'rfqs',delQuote:'rfqs',cancelRfq:'rfqs',paste:'rfqs',invite:'rfqs',copyInvite:'rfqs',
   addPo:'pos',openPo:'pos:view',editPo:'pos',sendPo:'pos',cancelPo:'pos',approvePo:'approve',rejectPo:'approve',receive:'grn',grnNew:'grn',openGrn:'grn:view',inspect:'qa',issueNew:'issue',issueBranch:'issue',openIssue:'issue:view',voidIssue:'issue',voidGrn:'grn',cancelIssue:'approve',cancelGrn:'approve',issueRedo:'issue',issueEdit:'issue',grnEdit:'grn',rvClose:'approve',rvExport:'approve',editSale:'sales:view',
-  iretNew:'iret',openIret:'iret:view',rretNew:'rret',openRret:'rret:view',custodyNew:'custody',openCustody:'custody:view',custodySettle:'custody',custodyEmp:'custody',addShip:'ship',editShip:'ship',shipNext:'ship',openShip:'ship:view',settings:'admin',clearSample:'admin',wipeDemo:'admin',toggleMaintenance:'admin',setRole:'admin',delRole:'admin',addRole:'admin',dismissReq:'admin',approveDevice:'admin',exportXlsx:'reports',copyReport:'reports:view',openLedger:'inv:view',exportLedger:'reports',addCount:'count',openCount:'count:view',saveCount:'count',postCount:'count',cancelCount:'count',exportCountXlsx:'count:view',applyRevalPct:'reval',postReval:'reval',openReval:'reval:view',exportRevalXlsx:'reval:view',openBill:'bills:view',paySupplier:'payments',advancePayment:'payments',openPayment:'payments:view',openSupplierLedger:'bills:view',openingBalance:'bills',delOpening:'bills',delOpeningBatch:'bills',exportOpeningXlsx:'bills',exportPjrn:'bills:view'};
+  iretNew:'iret',openIret:'iret:view',rretNew:'rret',openRret:'rret:view',custodyNew:'custody',openCustody:'custody:view',custodySettle:'custody',custodyEmp:'custody',addShip:'ship',editShip:'ship',shipNext:'ship',openShip:'ship:view',settings:'admin',clearSample:'admin',wipeDemo:'admin',toggleMaintenance:'admin',setRole:'admin',delRole:'admin',addRole:'admin',dismissReq:'admin',approveDevice:'admin',exportXlsx:'reports',copyReport:'reports:view',openLedger:'inv:view',exportLedger:'reports',addCount:'count',openCount:'count:view',saveCount:'count',postCount:'count',cancelCount:'count',exportCountXlsx:'count:view',applyRevalPct:'reval',postReval:'reval',openReval:'reval:view',exportRevalXlsx:'reval:view',openBill:'bills:view',paySupplier:'payments',editPayment:'payments',cancelPayment:'payments',advancePayment:'payments',openPayment:'payments:view',openSupplierLedger:'bills:view',openingBalance:'bills',delOpening:'bills',delOpeningBatch:'bills',exportOpeningXlsx:'bills',exportPjrn:'bills:view'};
 const COL_MOD={suppliers:'suppliers',items:'inv',pos:'pos',shipments:'ship',warehouses:'wh',depts:'dept'};
 const actAllowed=(name,d)=>{let spec=name==='del'?COL_MOD[d.col]:ACT_MOD[name];if(!spec)return true;const[m,v]=spec.split(':');return v==='view'?(canSee(m)||canEditMod(m)):canEditMod(m)};
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const name=b.dataset.a,a=ACT[name];if(!a)return;
