@@ -207,6 +207,7 @@ form{display:flex;flex-direction:column;gap:14px}
 .f input:disabled{background:var(--sunk);color:var(--muted)}
 .lines{display:flex;flex-direction:column;gap:8px}
 .line{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) 30px;gap:8px;align-items:center}
+.line.pu,.lh.pu{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) 30px}
 .line .li-item{display:block;min-width:0}
 .line.rcv{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr)}
 .lh{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) 30px;gap:8px;font-size:12px;color:var(--muted)}
@@ -243,6 +244,7 @@ form{display:flex;flex-direction:column;gap:14px}
   .search{width:100%}
   .line,.lh{grid-template-columns:minmax(0,1fr) 70px 80px 30px}
   .line.np,.lh.np{grid-template-columns:minmax(0,1fr) 80px 30px}
+  .line.pu,.lh.pu{grid-template-columns:minmax(0,1fr) 56px 60px 70px 26px}
   .line.ds,.lh.ds{grid-template-columns:minmax(0,1fr) 64px 72px 56px 30px}
   .line.ds.vl,.lh.ds.vl{grid-template-columns:minmax(0,1fr) 52px 60px 44px 64px 26px}.line.rcv.ds.vl,.lh.rcv.ds.vl{grid-template-columns:minmax(0,1fr) 56px 60px 44px 70px}.line.rcv.ds.vl>:nth-child(5),.lh.rcv.ds.vl>:nth-child(5){display:none}
   .line.rc4,.lh.rc4{grid-template-columns:minmax(0,1fr) 60px 60px 70px}
@@ -1241,7 +1243,8 @@ const whOpts=()=>[['','كل المخازن'],...[...S.warehouses].filter(w=>w.ac
 // swaps the item datalist in place when a form's "المخزن" selector changes, without touching any lines
 // already typed in (re-rendering the whole lines block would wipe them)
 function wireWhFilter(body,whSel){if(!whSel)return;whSel.addEventListener('change',()=>{const dl=body.querySelector('#items-dl');if(dl)dl.outerHTML=itemsDatalist(whSel.value)})}
-function lineRow(l={},o={}){const it=l.itemId?byId('items',l.itemId):null;return`<div class="line${o.np?' np':''}${o.disc?' ds':''}${o.val?' vl':''}"><span class="li-item"><input name="li_item_q" type="text" list="items-dl" placeholder="دور بالاسم أو الكود" aria-label="الصنف" value="${esc(itemLabel(it))}" autocomplete="off" required><input type="hidden" name="li_item" value="${esc(l.itemId||'')}"></span><input name="li_qty" type="text" inputmode="decimal" data-calc="1" placeholder="الكمية" aria-label="الكمية" value="${l.qty??''}" required>${o.np?'':`<input name="li_price" type="text" inputmode="decimal" data-calc="1" placeholder="سعر الوحدة" aria-label="سعر الوحدة" value="${l.price??''}" required>`}${o.disc?`<input name="li_disc" type="text" inputmode="decimal" placeholder="خصم %" aria-label="خصم % على الصنف" value="${l.discPct||''}">`:''}${o.val?'<span class="li-val num">—</span>':''}<button type="button" class="icon" data-a="rmLine" aria-label="احذف السطر">×</button></div>`}
+function puText(it,qty){if(!it||!it.purchaseUnit||!(+it.purchaseFactor>0)||!(+qty>0))return'—';return'= '+num(qty/ +it.purchaseFactor,2)+' '+it.purchaseUnit}
+function lineRow(l={},o={}){const it=l.itemId?byId('items',l.itemId):null;return`<div class="line${o.np?' np':''}${o.disc?' ds':''}${o.val?' vl':''}${o.pu?' pu':''}"><span class="li-item"><input name="li_item_q" type="text" list="items-dl" placeholder="دور بالاسم أو الكود" aria-label="الصنف" value="${esc(itemLabel(it))}" autocomplete="off" required><input type="hidden" name="li_item" value="${esc(l.itemId||'')}"></span><input name="li_qty" type="text" inputmode="decimal" data-calc="1" placeholder="الكمية" aria-label="الكمية" value="${l.qty??''}" required>${o.np?'':`<input name="li_price" type="text" inputmode="decimal" data-calc="1" placeholder="سعر الوحدة" aria-label="سعر الوحدة" value="${l.price??''}" required>`}${o.disc?`<input name="li_disc" type="text" inputmode="decimal" placeholder="خصم %" aria-label="خصم % على الصنف" value="${l.discPct||''}">`:''}${o.val?'<span class="li-val num">—</span>':''}${o.pu?`<span class="li-pu sub num">${esc(puText(it,l.qty))}</span>`:''}<button type="button" class="icon" data-a="rmLine" aria-label="احذف السطر">×</button></div>`}
 function linesBlock(lines,o={}){const L=lines&&lines.length?lines:(o.empty?[]:[{}]);return`<div class="lh${o.np?' np':''}${o.disc?' ds':''}${o.val?' vl':''}"><span>الصنف</span><span>الكمية</span>${o.np?'':`<span>${o.priceLbl||'سعر الوحدة'}</span>`}${o.disc?'<span>خصم %</span>':''}${o.val?'<span>القيمة</span>':''}<span></span></div><div class="lines" id="lines" data-np="${o.np?1:''}" data-disc="${o.disc?1:''}" data-val="${o.val?1:''}">${L.map(l=>lineRow(l,o)).join('')}</div><div><button type="button" class="btn sm" data-a="addLine">+ ${o.addLbl||'سطر'}</button></div>${itemsDatalist(o.whId)}`}
 function readLines(fd,np){const it=fd.getAll('li_item'),q=fd.getAll('li_qty'),p=fd.getAll('li_price'),ds=fd.getAll('li_disc');return it.map((x,i)=>{const l={itemId:x,qty:+q[i]||0,price:np?0:(+p[i]||0)};if(ds.length){const d=Math.min(100,Math.max(0,+ds[i]||0));if(d)l.discPct=d}return l}).filter(l=>l.itemId&&l.qty>0)}
 // a specific "اكتب كمية أكبر من صفر" beats the generic "ضيف صنف واحد" when the person DID pick items -
@@ -1281,8 +1284,8 @@ function poForm(id,pre){
   </div>
   ${approvalLimit()?`<p class="f full"><small>أي أمر قيمته فوق ${money(approvalLimit())} ${canEditMod('approve')?'هيتسجل إنك اعتمدته.':'بيروح للإدارة تعتمده قبل ما يتبعت للمورد.'}</small></p>`:''}
   <h3 class="sec">الأصناف</h3>
-  <div class="lh"><span>الصنف</span><span>الكمية</span><span>سعر الوحدة</span><span></span></div>
-  <div class="lines" id="lines">${(p.lines||[{}]).map(lineRow).join('')}</div>
+  <div class="lh pu"><span>الصنف</span><span>الكمية</span><span>سعر الوحدة</span><span>وحدة شراء المورد</span><span></span></div>
+  <div class="lines" id="lines" data-pu="1">${(p.lines||[{}]).map(l=>lineRow(l,{pu:true})).join('')}</div>
   <div><button type="button" class="btn sm" data-a="addLine">+ سطر</button></div>${itemsDatalist()}
   <div class="fg">${area('ملاحظات وشروط','notes',p.notes)}</div>
   ${formActions(id?'احفظ':'اعمل أمر الشراء',id?`<button type="button" class="btn danger w" data-a="del" data-col="pos" data-id="${id}">احذف</button>`:'')}</form>`,
@@ -1303,10 +1306,16 @@ function poForm(id,pre){
     // takes priority over the item's own blended average cost - that's the whole point: the average cost
     // mixes every supplier's receipts together, while a PO is always to ONE named supplier
     const stdPrice=(it,sid)=>{if(!it||!sid)return null;const sp=(it.suppliers||[]).find(s=>s.supplierId===sid);return sp&&sp.price>0?sp.price:null};
+    // supplier's purchase packaging may differ from our own stocking unit (e.g. we hold كيلو, the supplier
+    // sells جالون/4.5كجم) - show the equivalent purchase-unit quantity next to what we typed in our own unit,
+    // purely informational so whoever calls/sends the order to the supplier reads it in the supplier's own unit
+    const rowPu=row=>{const nameInp=row.querySelector('[name=li_item_q]'),qtyInp=row.querySelector('[name=li_qty]'),puEl=row.querySelector('.li-pu');if(!puEl)return;const it=nameInp&&itemByLabel(nameInp.value);puEl.textContent=puText(it,qtyInp?evalCalc(qtyInp.value):0)};
     body.addEventListener('change',e=>{
-      if(e.target.name==='li_item_q'){const row=e.target.closest('.line');const it=itemByLabel(e.target.value);row.querySelector('[name=li_item]').value=it?it.id:'';const pin=row.querySelector('[name=li_price]');if(pin&&it)pin.value=stdPrice(it,f.supplierId.value)??(it.cost||'')}
+      if(e.target.name==='li_item_q'){const row=e.target.closest('.line');const it=itemByLabel(e.target.value);row.querySelector('[name=li_item]').value=it?it.id:'';const pin=row.querySelector('[name=li_price]');if(pin&&it)pin.value=stdPrice(it,f.supplierId.value)??(it.cost||'');rowPu(row)}
       else if(e.target===f.supplierId){body.querySelectorAll('.line').forEach(row=>{const nameInp=row.querySelector('[name=li_item_q]'),pin=row.querySelector('[name=li_price]');if(!nameInp||!pin)return;const it=itemByLabel(nameInp.value);if(it)pin.value=stdPrice(it,f.supplierId.value)??(it.cost||'')})}
+      else if(e.target.name==='li_qty')rowPu(e.target.closest('.line'));
     });
+    body.addEventListener('input',e=>{if(e.target.name==='li_qty')rowPu(e.target.closest('.line'))});
   });
 }
 function openPo(id){
@@ -1317,7 +1326,7 @@ function openPo(id){
   const btns=`${canRecv?`<button class="btn pri" data-a="receive" data-id="${id}">استلام بضاعة</button>`:''}${['draft','approved'].includes(st)?`<button class="btn pri" data-a="sendPo" data-id="${id}">${st==='draft'&&needsApproval(poValue(p))&&!canEditMod('approve')?'ابعت للاعتماد':'اتبعت للمورد'}</button>`:''}${!(p.receipts||[]).length&&!['cancelled','received'].includes(st)?`<button class="btn" data-a="editPo" data-id="${id}">${st==='rejected'?'عدّل وابعت تاني':'تعديل'}</button>`:''}${['draft','pending','approved','rejected','sent'].includes(st)&&!(p.receipts||[]).length?`<button class="btn danger" data-a="cancelPo" data-id="${id}">إلغاء الأمر</button>`:''}`;
   const rq=p.rfqId&&byId('rfqs',p.rfqId);
   openDrawer(`أمر شراء ${p.no}`,statusbar(steps,PO_STAGE[st],btns)+(st==='cancelled'?ribbon('ملغي','bad'):st==='received'?ribbon('مستلم','ok'):'')+smartRow([sb('inventory','أذون استلام',S.grns.filter(g=>g.poId===id).length,'grn',p.no),sb('quality','فحوصات',S.inspections.filter(x=>x.poId===id).length),...(rq?[`<button data-a="openRfq" data-id="${rq.id}">${svg(IC.doc)}<span><b>${esc(rq.no)}</b>طلب عرض السعر</span></button>`]:[])])+`<div class="kv"><div><small>المورد</small><b>${esc(supName(p.supplierId))}</b></div><div><small>القيمة</small><b>${money(poValue(p))}</b></div><div><small>تاريخ الأمر</small><b>${p.date||'—'}</b></div><div><small>التسليم المتوقع</small><b>${p.expected||'—'}</b></div><div><small>الحالة</small><b>${chip(l,t)}</b></div><div><small>طلبه</small><b>${whoH(p.createdBy)}</b></div></div>
-  <div class="panel">${tbl(['الصنف',['مطلوب','num'],['مستلم','num'],['سعر الوحدة','num'],['الإجمالي','num']],L.map(x=>`<tr><td>${esc(itemName(x.itemId))}</td><td class="num">${num(x.qty,2)} ${esc(itemUnit(x.itemId))}</td><td class="num">${num(x.received||0,2)}</td><td class="num">${money(x.price)}</td><td class="num">${money(x.qty*x.price)}</td></tr>`),'—')}</div>
+  <div class="panel">${tbl(['الصنف',['مطلوب','num'],['وحدة شراء المورد','num'],['مستلم','num'],['سعر الوحدة','num'],['الإجمالي','num']],L.map(x=>`<tr><td>${esc(itemName(x.itemId))}</td><td class="num">${num(x.qty,2)} ${esc(itemUnit(x.itemId))}</td><td class="num sub">${esc(puText(byId('items',x.itemId),x.qty))}</td><td class="num">${num(x.received||0,2)}</td><td class="num">${money(x.price)}</td><td class="num">${money(x.qty*x.price)}</td></tr>`),'—')}</div>
   ${p.notes?`<div class="note"><span>${esc(p.notes)}</span></div>`:''}
   ${(p.receipts||[]).length?`<h3 class="sec">سجل الاستلام</h3><div class="panel">${tbl(['إذن الاستلام','التاريخ','الصنف','اللوط',['الكمية','num'],'في الميعاد؟'],p.receipts.map(r=>`<tr><td>${code(r.grn)}</td><td class="code">${r.date}</td><td>${esc(itemName(r.itemId))}</td><td>${code(r.lot)}</td><td class="num">${num(r.qty,2)}</td><td>${!p.expected||r.date<=p.expected?chip('أيوه','ok'):chip(`متأخر ${daysBetween(p.expected,r.date)} يوم`,'bad')}</td></tr>`),'')}</div>`:''}
   ${st==='pending'?(canEditMod('approve')?`<div class="panel" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;border-color:var(--warn)"><b>الأمر ده محتاج اعتمادك</b><span style="color:var(--muted);font-size:13px">طلبه ${whoH(p.createdBy)} · القيمة ${money(poValue(p))} وحد الاعتماد ${money(approvalLimit())}</span><label class="f"><span>سبب الرفض (لو هترفض)</span><input id="rejReason" maxlength="200"></label><div class="actions"><button class="btn danger" data-a="rejectPo" data-id="${id}">ارفض</button><button class="btn pri" data-a="approvePo" data-id="${id}">اعتمد</button></div></div>`:`<div class="hint t-warn">مستني اعتماد الإدارة (القيمة فوق ${money(approvalLimit())}).</div>`):''}
@@ -2865,11 +2874,16 @@ function itemForm(id){
   <div class="lh"><span>المورد</span><span>السعر المستمر (ج.م)</span><span></span></div>
   <div class="lines" id="supRows">${(i.suppliers&&i.suppliers.length?i.suppliers:(i.prefSupplier?[{supplierId:i.prefSupplier}]:[{}])).map(supRow).join('')}</div>
   <div><button type="button" class="btn sm" data-a="addSupRow">+ مورد</button></div>
+  <p class="f full"><small>لو المورد بيبيع الصنف ده بعبوة مختلفة عن وحدتك (زي الجالون أو الكرتونة) املا دول عشان أمر الشراء يورّيلك الكمية بوحدة المورد جنب وحدتك، من غير ما يغيّر حاجة في المخزون أو الاستلام.</small></p>
+  <div class="fg">
+    ${fld('وحدة شراء المورد (اختياري)','purchaseUnit',{value:i.purchaseUnit||'',attrs:'list="units" placeholder="مثلًا جالون"'})}
+    ${fld(`كام ${esc(i.unit||'وحدة')} في وحدة الشراء دي؟`,'purchaseFactor',{type:'number',value:i.purchaseFactor||'',attrs:'step="any" min="0" placeholder="مثلًا 12"'})}
+  </div>
   <datalist id="units"><option value="كجم"><option value="طن"><option value="قطعة"><option value="متر"><option value="لتر"><option value="لفة"><option value="كرتونة"></datalist>
   <datalist id="cats">${[...new Set(S.items.map(x=>String(x.category||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar')).map(c=>`<option value="${esc(c)}">`).join('')}</datalist>
   <datalist id="whs">${S.warehouses.filter(w=>w.active!=='no').sort((a,b)=>String(a.code).localeCompare(String(b.code))).map(w=>`<option value="${esc(w.code)}">${esc(w.name)}</option>`).join('')}</datalist>
   ${formActions(id?'احفظ':'أضف الصنف',id?`<button type="button" class="btn w" data-a="toggleItem" data-id="${id}">${itemOff(i)?'تفعيل الصنف':'تعطيل الصنف'}</button><button type="button" class="btn danger w" data-a="del" data-col="items" data-id="${id}">احذف</button>`:'')}</form>${id?histHtml(i):''}`,
-  async fd=>{const d=Object.fromEntries(fd);['cost','reorder','safety','shelfLifeDays','cycleMonths'].forEach(k=>d[k]=+d[k]||0);d.markupPct=String(d.markupPct??'').trim()===''?'':Math.max(0,+d.markupPct||0);d.reorderLock=d.reorderLock==='yes';d.grp=grp2(d.grp);d.sku=String(d.sku||'').trim().toUpperCase();if(codeTaken('items','sku',d.sku,id)){toast(`الكود ${d.sku} مستخدم لصنف تاني`,'bad');return false}
+  async fd=>{const d=Object.fromEntries(fd);['cost','reorder','safety','shelfLifeDays','cycleMonths','purchaseFactor'].forEach(k=>d[k]=+d[k]||0);d.purchaseUnit=String(d.purchaseUnit||'').trim();d.markupPct=String(d.markupPct??'').trim()===''?'':Math.max(0,+d.markupPct||0);d.reorderLock=d.reorderLock==='yes';d.grp=grp2(d.grp);d.sku=String(d.sku||'').trim().toUpperCase();if(codeTaken('items','sku',d.sku,id)){toast(`الكود ${d.sku} مستخدم لصنف تاني`,'bad');return false}
     {const sups=fd.getAll('sp_sup'),prices=fd.getAll('sp_price'),seen=new Set(),rows=[];
      sups.forEach((sid,idx)=>{sid=String(sid||'').trim();if(!sid||seen.has(sid))return;seen.add(sid);rows.push({supplierId:sid,price:Math.max(0,+prices[idx]||0)})});
      d.suppliers=rows;d.prefSupplier=rows[0]?rows[0].supplierId:'';delete d.sp_sup;delete d.sp_price}
@@ -3779,7 +3793,7 @@ const ACT={
   jrnAdd:()=>{const w=$('#jrnLines');if(w)w.insertAdjacentHTML('beforeend',jrnRowHtml(w._opts))},
   jrnRm:(d,el)=>{const r=el&&el.closest('.line.jrn'),w=$('#jrnLines');if(r&&w&&w.children.length>1){r.remove();w._upd&&w._upd()}else if(r){r.querySelectorAll('input').forEach(i=>i.value='');r.querySelector('select').value='';w._upd&&w._upd()}},
   jrnDay:d=>{const v=+d.v;ui.jrnDate=v?addDays(ui.jrnDate||today(),v):today();render()},
-  addLine:()=>{const w=$('#lines');w.insertAdjacentHTML('beforeend',lineRow({},{np:w.dataset.np==='1',disc:w.dataset.disc==='1',val:w.dataset.val==='1'}));if(w.closest('form.ship'))w.lastElementChild.querySelector('[name=li_price]').required=false},
+  addLine:()=>{const w=$('#lines');w.insertAdjacentHTML('beforeend',lineRow({},{np:w.dataset.np==='1',disc:w.dataset.disc==='1',val:w.dataset.val==='1',pu:w.dataset.pu==='1'}));if(w.closest('form.ship'))w.lastElementChild.querySelector('[name=li_price]').required=false},
   addSupRow:()=>{const w=$('#supRows');if(w)w.insertAdjacentHTML('beforeend',supRow())},
   rmLine:(d,b)=>{const w=b.closest('.lines');if(w.children.length>1||w.dataset.optional==='1')b.closest('.line').remove()},
   del:(d,b)=>arm(b,()=>run(async()=>{
