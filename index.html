@@ -1053,6 +1053,7 @@ function supplierForm(id){
     ${sel('الحالة','status',Object.entries(SUP_ST).map(([k,v])=>[k,v[0]]),s.status)}
     ${fld('مسؤول التواصل','contact',{value:s.contact})}
     ${fld('التليفون','phone',{value:s.phone,type:'tel'})}
+    ${fld('رابط جروب واتساب المورد (اختياري)','waGroupLink',{value:s.waGroupLink||'',attrs:'dir="ltr" placeholder="https://chat.whatsapp.com/..."',hint:'لو بتتواصل مع المورد ده من خلال جروب، هيفتح الجروب ده بدل شاته الشخصي لما تبعتله أمر شراء'})}
     ${fld('الإيميل','email',{value:s.email,type:'email'})}
     ${fld('المدينة / البلد','city',{value:s.city})}
     ${fld('مدة التوريد (يوم)','leadDays',{value:s.leadDays,type:'number',attrs:'min="0"'})}
@@ -3794,7 +3795,10 @@ const ACT={
   poPdf:d=>{const p=byId('pos',d.id);if(!p)return;const w=window.open('','_blank');if(!w){toast('المتصفح منع فتح نافذة جديدة، سمحله وجرب تاني','bad');return}
     w.document.write(poPdfHtml(p));w.document.close();setTimeout(()=>{try{w.focus();w.print()}catch(e){}},300);
     const s=byId('suppliers',p.supplierId),msg=`السلام عليكم${s&&s.contact?' '+s.contact:''}،\nأمر شراء ${p.no} - الكميات مرفقة PDF.\nياريت تأكيد الاستلام.`;
-    setTimeout(()=>{window.open('https://wa.me/'+waNum(s&&s.phone)+'?text='+encodeURIComponent(msg),'_blank');toast('احفظ الـ PDF من شاشة الطباعة اللي فتحت، وارفقه في شات الواتساب اللي هيفتح كمان')},600)},
+    // a group invite link can only be opened (to join/view), not pre-filled with text like a 1:1 wa.me chat -
+    // so the message goes to the clipboard instead, ready to paste once the group chat is open
+    if(s&&s.waGroupLink){setTimeout(()=>{navigator.clipboard&&navigator.clipboard.writeText(msg).catch(()=>{});window.open(s.waGroupLink,'_blank');toast('النص اتنسخ - الصقه في الجروب اللي فتح، واحفظ الـ PDF من شاشة الطباعة وارفقه')},600)}
+    else setTimeout(()=>{window.open('https://wa.me/'+waNum(s&&s.phone)+'?text='+encodeURIComponent(msg),'_blank');toast('احفظ الـ PDF من شاشة الطباعة اللي فتحت، وارفقه في شات الواتساب اللي هيفتح كمان')},600)},
   sendPo:d=>run(async()=>{const p=byId('pos',d.id);const tg=p.status==='approved'?{status:'sent',act:'إرسال للمورد'}:sendTarget(p,poValue(p));const act=tg.act;delete tg.act;await patch('pos',d.id,tg,act);if(!$('#drawer').hidden)openPo(d.id);toast(tg.status==='pending'?'اتبعت للإدارة تعتمده':'اتسجل إن الأمر اتبعت للمورد')}),
   approvePo:d=>run(async()=>{const p=byId('pos',d.id);await patch('pos',d.id,{status:'approved',approvedBy:me.id||'',approvedAt:Date.now(),approvedValue:poValue(p),rejectReason:''},'اعتماد');openPo(d.id);toast(`اتعتمد ${p.no}`)}),
   rejectPo:d=>run(async()=>{const r=($('#rejReason')||{}).value||'';if(!r.trim()){toast('اكتب سبب الرفض علشان المشتريات تعرف تعدّل إيه','bad');const el=$('#rejReason');if(el)el.focus();return}const p=byId('pos',d.id);await patch('pos',d.id,{status:'rejected',rejectReason:r.trim()},'رفض: '+r.trim());openPo(d.id);toast(`اترفض ${p.no}`)}),
