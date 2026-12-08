@@ -1219,6 +1219,9 @@ function settingsForm(){
 
 /* ---------- POs ---------- */
 function itemLabel(i){return i?`${i.sku?i.sku+' · ':''}${i.name}`:''}
+// one row of an item's standing-price-per-supplier list (itemForm): which suppliers carry this item and
+// what price each one is agreed at - a PO to that supplier for this item suggests this price automatically
+function supRow(s={}){return`<div class="line"><select name="sp_sup">${[['','اختار مورد'],...S.suppliers.map(x=>[x.id,x.name])].map(([v,t])=>`<option value="${esc(v)}"${v===(s.supplierId||'')?' selected':''}>${esc(t)}</option>`).join('')}</select><input name="sp_price" type="text" inputmode="decimal" data-calc="1" placeholder="السعر المستمر (ج.م)" aria-label="السعر المستمر" value="${s.price??''}"><button type="button" class="icon" data-a="rmLine" aria-label="احذف">×</button></div>`}
 function itemOpts(){return[['','اختار صنف'],...[...S.items].sort((a,b)=>(a.sku||'').localeCompare(b.sku||'')).map(i=>[i.id,itemLabel(i)])]}
 // typing without tapping a suggestion: accept an exact code, an exact name, or a single active item containing the text
 function itemByLoose(s){s=String(s||'').trim();if(!s)return null;const ex=itemByLabel(s);if(ex&&!itemOff(ex))return ex;const q=s.toLowerCase(),act=S.items.filter(i=>!itemOff(i));
@@ -1294,7 +1297,17 @@ function poForm(id,pre){
     const act=tg.act;delete tg.act;Object.assign(base,tg);if(tg.status!=='rejected')delete base.rejectReason;
     await put('pos',nid,base,id?(act?'تعديل · '+act:'تعديل'):(act?'إنشاء · '+act:''));
     toast(tg.status==='pending'?`اتعمل ${nid} واتبعت للإدارة تعتمده`:id?'اتحفظ أمر الشراء':`اتعمل أمر الشراء ${nid}`);return nid;
-  },body=>{body.addEventListener('change',e=>{if(e.target.name==='li_item_q'){const row=e.target.closest('.line');const it=itemByLabel(e.target.value);row.querySelector('[name=li_item]').value=it?it.id:'';const pin=row.querySelector('[name=li_price]');if(pin&&it)pin.value=it.cost||''}})});
+  },body=>{
+    const f=body.querySelector('form');
+    // a supplier's standing price for this item (set on the item itself, "موردين الصنف وأسعارهم المستمرة")
+    // takes priority over the item's own blended average cost - that's the whole point: the average cost
+    // mixes every supplier's receipts together, while a PO is always to ONE named supplier
+    const stdPrice=(it,sid)=>{if(!it||!sid)return null;const sp=(it.suppliers||[]).find(s=>s.supplierId===sid);return sp&&sp.price>0?sp.price:null};
+    body.addEventListener('change',e=>{
+      if(e.target.name==='li_item_q'){const row=e.target.closest('.line');const it=itemByLabel(e.target.value);row.querySelector('[name=li_item]').value=it?it.id:'';const pin=row.querySelector('[name=li_price]');if(pin&&it)pin.value=stdPrice(it,f.supplierId.value)??(it.cost||'')}
+      else if(e.target===f.supplierId){body.querySelectorAll('.line').forEach(row=>{const nameInp=row.querySelector('[name=li_item_q]'),pin=row.querySelector('[name=li_price]');if(!nameInp||!pin)return;const it=itemByLabel(nameInp.value);if(it)pin.value=stdPrice(it,f.supplierId.value)??(it.cost||'')})}
+    });
+  });
 }
 function openPo(id){
   const p=byId('pos',id);if(!p)return;const st=poStatus(p),[l,t]=PO_ST[st];const L=p.lines||[];
@@ -2846,12 +2859,20 @@ function itemForm(id){
     ${sel('تثبيت حد الطلب','reorderLock',[['no','لأ، يتراجع كل شهر'],['yes','أيوه، ثبّته (للأصناف الموسمية)']],i.reorderLock?'yes':'no',{hint:'المراجعة الشهرية لحد الطلب مش هتقترح تغيير للصنف المثبّت'})}
     ${fld('مدة الصلاحية (يوم)','shelfLifeDays',{type:'number',value:i.shelfLifeDays,attrs:'step="1" min="0"',hint:'للخامات القابلة للتلف بس، سيبها فاضية لو مش منطبقة'})}
     ${fld('دورة الاستبدال (شهور)','cycleMonths',{type:'number',value:i.cycleMonths,attrs:'step="1" min="0"',hint:'لأصناف العهدة اللي بتتستهلك وتتجدد دوريًا زي اليونيفورم (كل كام شهر). سيبها فاضية لو الصنف مش بيتجدد دوريًا'})}
-    ${sel('المورد المفضل','prefSupplier',[['','بدون'],...S.suppliers.map(s=>[s.id,s.name])],i.prefSupplier,{full:true})}
-  </div><datalist id="units"><option value="كجم"><option value="طن"><option value="قطعة"><option value="متر"><option value="لتر"><option value="لفة"><option value="كرتونة"></datalist>
+  </div>
+  <h3 class="sec">موردين الصنف وأسعارهم المستمرة</h3>
+  <p class="f full"><small>أضف أكتر من مورد بيورّد الصنف ده، كل واحد بسعره المتفق عليه. أي أمر شراء لنفس المورد هيقترح السعر ده تلقائي (وتقدر تعدّله وقت الأمر براحتك). لو السعر اتغير مع المورد، عدّله هنا وهيتطبق على أي أمر شراء جديد بعد كده.</small></p>
+  <div class="lh"><span>المورد</span><span>السعر المستمر (ج.م)</span><span></span></div>
+  <div class="lines" id="supRows">${(i.suppliers&&i.suppliers.length?i.suppliers:(i.prefSupplier?[{supplierId:i.prefSupplier}]:[{}])).map(supRow).join('')}</div>
+  <div><button type="button" class="btn sm" data-a="addSupRow">+ مورد</button></div>
+  <datalist id="units"><option value="كجم"><option value="طن"><option value="قطعة"><option value="متر"><option value="لتر"><option value="لفة"><option value="كرتونة"></datalist>
   <datalist id="cats">${[...new Set(S.items.map(x=>String(x.category||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ar')).map(c=>`<option value="${esc(c)}">`).join('')}</datalist>
   <datalist id="whs">${S.warehouses.filter(w=>w.active!=='no').sort((a,b)=>String(a.code).localeCompare(String(b.code))).map(w=>`<option value="${esc(w.code)}">${esc(w.name)}</option>`).join('')}</datalist>
   ${formActions(id?'احفظ':'أضف الصنف',id?`<button type="button" class="btn w" data-a="toggleItem" data-id="${id}">${itemOff(i)?'تفعيل الصنف':'تعطيل الصنف'}</button><button type="button" class="btn danger w" data-a="del" data-col="items" data-id="${id}">احذف</button>`:'')}</form>${id?histHtml(i):''}`,
   async fd=>{const d=Object.fromEntries(fd);['cost','reorder','safety','shelfLifeDays','cycleMonths'].forEach(k=>d[k]=+d[k]||0);d.markupPct=String(d.markupPct??'').trim()===''?'':Math.max(0,+d.markupPct||0);d.reorderLock=d.reorderLock==='yes';d.grp=grp2(d.grp);d.sku=String(d.sku||'').trim().toUpperCase();if(codeTaken('items','sku',d.sku,id)){toast(`الكود ${d.sku} مستخدم لصنف تاني`,'bad');return false}
+    {const sups=fd.getAll('sp_sup'),prices=fd.getAll('sp_price'),seen=new Set(),rows=[];
+     sups.forEach((sid,idx)=>{sid=String(sid||'').trim();if(!sid||seen.has(sid))return;seen.add(sid);rows.push({supplierId:sid,price:Math.max(0,+prices[idx]||0)})});
+     d.suppliers=rows;d.prefSupplier=rows[0]?rows[0].supplierId:'';delete d.sp_sup;delete d.sp_price}
     if(id){const fresh=byId('items',id)||i;if(Math.abs((+d.cost||0)-(+i.cost||0))<1e-9)d.cost=fresh.cost;await put('items',id,Object.assign({},strip(fresh),d,{onHand:fresh.onHand}))}
     else{const nid=genNo('IT');d.onHand=+d.onHand||0;await put('items',nid,d);if(d.onHand)await put('movements',genNo('MV'),{itemId:nid,qty:d.onHand,type:'open',ref:'',note:'رصيد افتتاحي',date:today(),ts:Date.now()})}
     toast(id?'اتحفظ الصنف':'اتضاف الصنف')},
@@ -3759,6 +3780,7 @@ const ACT={
   jrnRm:(d,el)=>{const r=el&&el.closest('.line.jrn'),w=$('#jrnLines');if(r&&w&&w.children.length>1){r.remove();w._upd&&w._upd()}else if(r){r.querySelectorAll('input').forEach(i=>i.value='');r.querySelector('select').value='';w._upd&&w._upd()}},
   jrnDay:d=>{const v=+d.v;ui.jrnDate=v?addDays(ui.jrnDate||today(),v):today();render()},
   addLine:()=>{const w=$('#lines');w.insertAdjacentHTML('beforeend',lineRow({},{np:w.dataset.np==='1',disc:w.dataset.disc==='1',val:w.dataset.val==='1'}));if(w.closest('form.ship'))w.lastElementChild.querySelector('[name=li_price]').required=false},
+  addSupRow:()=>{const w=$('#supRows');if(w)w.insertAdjacentHTML('beforeend',supRow())},
   rmLine:(d,b)=>{const w=b.closest('.lines');if(w.children.length>1||w.dataset.optional==='1')b.closest('.line').remove()},
   del:(d,b)=>arm(b,()=>run(async()=>{
     if(d.col==='items'&&S.movements.some(m=>m.itemId===d.id)){toast('الصنف ده ليه حركات مخزنية مسجلة (استلام/صرف/جرد). مينفعش يتمسح عشان هنضيع تاريخه.','bad');return}
