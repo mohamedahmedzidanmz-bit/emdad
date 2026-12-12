@@ -1618,7 +1618,7 @@ function rvBar(col,x){
   const b=[];
   const own=ownWork(x);
   if(st==='entered'&&canReview())b.push(own?chip(x.createdBy===me.id?'انت اللي دخّلته، مراجع تاني يراجعه':'انت اللي صلّحته، مراجع تاني يراجعه','mute'):`<button class="btn sm pri" data-a="rvSet" data-col="${col}" data-id="${x.id}" data-to="reviewed">اتراجع ✓</button>`);
-  if((st==='reviewed'||(st==='entered'&&!(own&&!me.owner)))&&canPost())b.push(`<button class="btn sm${st==='reviewed'?' pri':''}" data-a="rvSet" data-col="${col}" data-id="${x.id}" data-to="posted">${st==='reviewed'?'اعتمد واترحّل':'اعتمد من غير مراجعة'}</button>`);
+  if((st==='reviewed'||(st==='entered'&&!(own&&!me.owner)))&&canPost())b.push(`<button class="btn sm${st==='reviewed'?' pri':''}" data-a="rvPostConfirm" data-col="${col}" data-id="${x.id}">${st==='reviewed'?'اعتمد واترحّل':'اعتمد من غير مراجعة'}</button>`);
   if((st==='entered'&&canReview())||(st==='reviewed'&&canPost()))b.push(`<button class="btn sm danger" data-a="rvBack" data-col="${col}" data-id="${x.id}">رجّعه للتصحيح</button>`);
   if(st==='returned'&&canFixDoc(col,x)&&x.status!=='void')b.push(`<button class="btn sm pri" data-a="${EDIT_ACT[col]}" data-col="${col}" data-id="${x.id}">عدّل الإذن ✎</button>`);
   if(st==='returned'&&(canEditMod(viewOfCol(col))||canReview()))b.push(`<button class="btn sm" data-a="rvSet" data-col="${col}" data-id="${x.id}" data-to="entered">مفيش تعديل، ابعته للمراجعة</button>`);
@@ -1806,6 +1806,16 @@ function rvBackForm(col,id){
   const x=byId(col,id);if(!x)return;
   openDrawer(`رجّع ${x.no} للتصحيح`,`<form class="main"><div class="fg">${area('إيه اللي محتاج يتصلّح؟','note','')}</div>${formActions('رجّعه للي دخّله')}</form>`,
   async fd=>{const n=String(fd.get('note')||'').trim();if(!n){toast('اكتب الملاحظة عشان اللي دخّله يعرف يصلّح إيه','bad');return false}await rvSet(col,id,'returned',n);toast('رجع للتصحيح')});
+}
+// posting is a one-way lock (no undo in the app itself - see rvSet's own guard), so every post asks for an explicit
+// confirmation first, showing exactly what's about to be locked, instead of posting straight off one button click
+function rvPostConfirmForm(col,id){
+  const x=byId(col,id);if(!x)return;
+  const val=rvValue(col,x),party=rvParty(col,x);
+  openDrawer('تأكيد الترحيل',`<form class="main"><div class="note warn"><span><b>${esc(RV_T[col])} ${code(x.no)}</b>${party&&party!=='—'?' · '+esc(party):''}${val?' · '+money(val):''}<br>بعد الترحيل الإذن ده هيتقفل نهائي: <b>مينفعش يتعدّل ولا يتلغي بعد كده</b>. راجع البيانات قبل ما تأكد.</span></div>${formActions('تأكيد الترحيل')}</form>`,
+  // rvBar only ever renders inside a voucher's own drawer, so confirming always reopens that same voucher afterward -
+  // openDrawer closes the drawer right after this resolves, so the reopen has to happen after that, not before it
+  async()=>{if((await rvSet(col,id,'posted'))!==true)return false;toast('اترحّل');if(RV_OPEN[col])setTimeout(()=>ACT[RV_OPEN[col]]({id}),0)});
 }
 /* ---------- error report (تقرير الأخطاء): how often each data-entry person's work gets sent back, and what the reviewer did ---------- */
 // an issue re-entered after a return points back at the one it replaced (replaces): the before/after diff is the actual correction
@@ -3818,6 +3828,7 @@ const ACT={
   cancelIssue:d=>cancelIssueForm(d.id),cancelGrn:d=>cancelGrnForm(d.id),issueRedo:d=>cancelIssueForm(d.id,true),
   rvSet:(d,b)=>run(async()=>{b.disabled=true;if(await rvSet(d.col,d.id,d.to)!==true){b.disabled=false;return}toast(RV[d.to][0]);if(b.closest('#dBody'))ACT[RV_OPEN[d.col]]({id:d.id})}),
   rvBack:d=>rvBackForm(d.col,d.id),
+  rvPostConfirm:d=>rvPostConfirmForm(d.col,d.id),
   // GRN edit: × marks an existing line for removal (applied on save); pressing it again brings the line back
   grnRmLine:(d,b)=>{const row=b.closest('[data-gl]');if(!row)return;const h=row.querySelector('[name^=rm_]'),on=!h.value;h.value=on?'1':'';
     row.style.opacity=on?'.5':'';row.querySelectorAll('input[type=text]').forEach(x=>x.disabled=on||x.dataset.lock==='1');row.querySelector('.gl-rm').hidden=!on;b.textContent=on?'↺':'×';b.title=on?'رجّع الصنف':'شيل الصنف من الإذن'},issueEdit:d=>openIssueEdit(d.id),grnEdit:d=>grnEditForm(d.id),docEdit:d=>docHeaderEditForm(d.col,d.id),
