@@ -770,6 +770,7 @@ const VIEWS={
   iret:{t:'مرتجعات صرف',r:renderIret,g:'المخازن'},
   ship:{t:'الشحن والتوزيع',r:renderShip,g:'التوزيع'},
   reports:{t:'تقارير الإدارة',r:renderReports,g:'الإدارة'},
+  notesReport:{t:'ملاحظات الحركات',r:renderNotesReport,g:'الإدارة'},
   activity:{t:'سجل النشاط',r:renderActivity,g:'الإدارة'},
   seq:{t:'تسلسل الأذون',r:renderSeq,g:'الإدارة'},
   appr:{t:'مراجعة واعتماد الأذون',r:renderAppr,g:'المخازن'},
@@ -784,7 +785,7 @@ const VIEWS={
   payments:{t:'سداد الموردين',r:renderPayments,g:'الحسابات'},
   custody:{t:'العُهد',r:renderCustody,g:'المخازن'}
 };
-const VIEW_MOD={dash:'',reports:'',activity:'',users:'admin',seq:'',appr:'',pjrn:'bills'};
+const VIEW_MOD={dash:'',reports:'',notesReport:'',activity:'',users:'admin',seq:'',appr:'',pjrn:'bills'};
 const viewMod=v=>v in VIEW_MOD?VIEW_MOD[v]:v;
 function navCount(v){
   if(v==='rfqs')return[S.rfqs.filter(r=>r.status==='open').length,false];
@@ -804,11 +805,11 @@ const APPS=[
   {k:'inventory',t:'المخزون',v:['inv','grn','issue','appr','rret','iret','custody','wh','dept','count','sales','reval'],c:'#1E8A5A',i:'inventory'},
   {k:'quality',t:'الجودة',v:['qa'],c:'#5B5FC7',i:'quality'},
   {k:'ship',t:'الشحن',v:['ship'],c:'#C27A12',i:'ship'},
-  {k:'reports',t:'التقارير',v:['reports','activity','seq'],c:'#2F6FB0',i:'reports'},
+  {k:'reports',t:'التقارير',v:['reports','notesReport','activity','seq'],c:'#2F6FB0',i:'reports'},
   {k:'finance',t:'الحسابات المالية',v:['bills','pjrn','payments'],c:'#8D5A2B',i:'money'},
   {k:'users',t:'الإعدادات',v:['users'],c:'#55606B',i:'users'}
 ];
-const MENU_T={dash:'نظرة عامة',rfqs:'طلبات عروض الأسعار',pos:'أوامر الشراء',suppliers:'الموردين',inv:'المنتجات',grn:'الاستلام',issue:'الصرف',rret:'مرتجعات لموردين',iret:'مرتجعات صرف',qa:'فحص الاستلام',ship:'الشحنات',reports:'تقارير الإدارة',activity:'سجل النشاط',seq:'تسلسل الأذون',appr:'المراجعة والاعتماد',users:'المستخدمين والصلاحيات',wh:'المخازن',dept:'الأقسام',count:'الجرد',sales:'مبيعات الفروع',reval:'إعادة التقييم',bills:'فواتير الموردين',pjrn:'يومية الموردين',payments:'سداد الموردين',custody:'العُهد'};
+const MENU_T={dash:'نظرة عامة',rfqs:'طلبات عروض الأسعار',pos:'أوامر الشراء',suppliers:'الموردين',inv:'المنتجات',grn:'الاستلام',issue:'الصرف',rret:'مرتجعات لموردين',iret:'مرتجعات صرف',qa:'فحص الاستلام',ship:'الشحنات',reports:'تقارير الإدارة',notesReport:'ملاحظات الحركات',activity:'سجل النشاط',seq:'تسلسل الأذون',appr:'المراجعة والاعتماد',users:'المستخدمين والصلاحيات',wh:'المخازن',dept:'الأقسام',count:'الجرد',sales:'مبيعات الفروع',reval:'إعادة التقييم',bills:'فواتير الموردين',pjrn:'يومية الموردين',payments:'سداد الموردين',custody:'العُهد'};
 const appOf=v=>APPS.find(a=>a.v.includes(v))||APPS[0];
 
 function homeHtml(ready){
@@ -3489,6 +3490,24 @@ function reportText(){
     `المخزون: ${money(D.invVal)} · ${D.low.length} صنف وصل حد الطلب`,
     `الشحن: ${D.shipOut} شحنة خرجت · ${D.shipDel} اتسلمت`,'',
     `محتاج قرار: ${D.pendAppr.length} أمر بانتظار الاعتماد · ${D.overdue.length} أمر متأخر · ${D.rejPend.length} لوط مرفوض لسه مارجعش`].join('\n');
+}
+// one place to read every transaction's internal notes field across the app, instead of opening each voucher type separately
+const NOTES_COLS=[['pos','أمر شراء','openPo',p=>supName(p.supplierId)],['grns','إذن استلام','openGrn',g=>supName(g.supplierId)],
+  ['issues','إذن صرف','openIssue',s=>esc(s.dept||'—')],['rreturns','مرتجع استلام','openRret',r=>supName(r.supplierId)],
+  ['ireturns','مرتجع صرف','openIret',r=>esc(r.dept||'—')],['shipments','شحنة','openShip',s=>esc(s.customer||'—')]];
+function notesReportRows(){
+  const rows=[];
+  NOTES_COLS.forEach(([col,label,act,partyFn])=>{
+    (S[col]||[]).forEach(x=>{const n=String(x.notes||'').trim();if(!n)return;
+      rows.push({col,label,act,id:x.id,no:x.no,date:x.date||'',party:partyFn(x)||'—',notes:n,ts:x.ts||0})});
+  });
+  return rows.sort((a,b)=>(b.date||'').localeCompare(a.date||'')||b.ts-a.ts);
+}
+function renderNotesReport(){
+  const rows=notesReportRows().filter(r=>match(r.no,r.party,r.notes,r.label));
+  const row=r=>`<tr class="click" data-a="${r.act}" data-id="${r.id}"><td>${esc(r.label)}</td><td>${code(r.no)}</td><td class="code">${r.date||'—'}</td><td>${esc(r.party)}</td><td>${esc(r.notes)}</td></tr>`;
+  return head('ملاحظات الحركات','كل أمر شراء، إذن استلام، إذن صرف، مرتجع، أو شحنة عليه ملاحظة مسجّلة — من كل أنحاء البرنامج في صفحة واحدة.',searchBox('رقم، جهة، أو نص الملاحظة'))+
+  `<section class="panel">${gtbl(['النوع','الرقم','التاريخ','الجهة','الملاحظة'],rows,row,'مفيش حركات عليها ملاحظات دلوقتي.')}</section>`;
 }
 async function loadXLSX(){
   if(window.XLSX)return window.XLSX;
