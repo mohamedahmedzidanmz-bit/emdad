@@ -271,6 +271,7 @@ function bomList(){
     <td><button class="x" data-rowpdf="${esc(b.id)}" title="PDF بالتركيبة" aria-label="PDF بالتركيبة">🖶</button></td></tr>`}).join('');
   return `<div class="bar"><h1>قوائم المواد</h1><span class="grow"></span>
     <input class="search" id="q" type="search" placeholder="دوّر بالمنتج أو الكود" value="${esc(q)}" aria-label="بحث">
+    <button class="btn" data-act="blankSheet" title="ورقة فاضية تتطبع وتتملي بالإيد لمنتج ملوش قائمة">مسودة فاضية للطباعة</button>
     <button class="btn pri" data-act="newBom">قائمة جديدة</button></div>
   ${hasSample()?`<div class="note">البيانات اللي عليها علامة «مثال» تجريبية عشان تشوف البرنامج شغال إزاي. <button class="lnk" data-act="clearSample">امسح بيانات المثال</button></div>`:''}
   <div class="stat"><div><b>${S.boms.length}</b><span>قوائم مواد</span></div><div><b>${appr.length}</b><span>معتمدة</span></div><div><b>${prods}</b><span>منتجات ليها قائمة معتمدة</span></div><div><b>${money(avg)}</b><span>متوسط تكلفة الوحدة (ج.م)</span></div></div>
@@ -313,7 +314,7 @@ function bomForm(id){
       +(locked?'':`<tr class="stg-add"><td colspan="7"><button class="lnk" data-act="addLine" data-stage="${sk}">+ مكوّن لل${ss}</button></td></tr>`)}).join('');
   return `<div class="crumb"><button data-act="back">قوائم المواد</button> / ${isNew?'جديدة':esc(d.code)}</div>
   <div class="bar"><h1>${isNew?'قائمة مواد جديدة':esc(it?.name||d.code)}</h1>${isNew?'':`<span class="pill p-${d.status}">${ST[d.status]}</span>`}${ps.length?`<span class="pill p-draft">${ps.length===1?'مرحلة واحدة':ps.length===2?'مرحلتين':'3 مراحل'}</span>`:''}<span class="grow"></span>
-    ${isNew?'':'<button class="btn" data-act="bomPdf">PDF بالتركيبة</button>'}
+    ${isNew?'':'<button class="btn" data-act="bomSheet" title="المكونات مطبوعة وخانات الكميات الفعلية فاضية">مسودة قياس</button><button class="btn" data-act="bomPdf">PDF بالتركيبة</button>'}
     ${locked?`<button class="btn" data-act="newVersion">نسخة جديدة للتعديل</button>${d.status==='approved'?'<button class="btn" data-act="toCalc">احسب احتياج</button><button class="btn" data-act="archive">أرشفة</button>':''}`
       :`<button class="btn pri" data-act="saveBom">احفظ</button>${isNew?'':'<button class="btn" data-act="approve">اعتمد</button>'}`}
     ${isNew?'':'<button class="btn bad" data-act="delBom">امسح</button>'}</div>
@@ -530,6 +531,48 @@ function bomPdfHtml(id){
 }
 function printBomPdf(id){const w=window.open('','_blank');if(!w){toast('المتصفح منع فتح نافذة جديدة، سمحله وجرب تاني','bad');return}
   w.document.write(bomPdfHtml(id));w.document.close();setTimeout(()=>{try{w.focus();w.print()}catch(e){}},300)}
+/* floor worksheet: a draft to print, fill in by hand next to the line, then key into this app. Fields follow the BOM form's order.
+   No id = blank sheet for a product that has no BOM yet; with an id the components are listed and the actual quantities left empty.
+   No prices on purpose: they come from the item records, not from the floor. */
+function bomSheetHtml(id){
+  const d=id?byId('boms',id):null;if(id&&!d)return'';
+  const it=d?byId('items',d.itemId):null,blank={dough:7,filling:5,finish:4,pack:4};
+  const line=(v,w)=>`<b class="ln" style="min-width:${w||'30mm'}">${v?esc(v):''}</b>`;
+  let k=0;
+  const row=l=>{const li=l&&byId('items',l.itemId);k++;
+    return`<tr><td class="c">${k}</td><td class="code">${esc(li?.sku||'')}</td><td>${l?esc(li?.name||'صنف محذوف'):''}</td>${d?`<td class="c rec">${l?fmt(l.qty,4):''}</td>`:''}<td></td><td class="c">${l?esc(l.unit||li?.unit||''):''}</td>${d?`<td class="c rec">${l?fmt(l.scrap):''}</td>`:''}<td></td><td></td></tr>`};
+  const cols=d?9:7;
+  const body=STAGES.map(([sk,sl])=>{const ls=d?d.lines.filter(l=>lineStage(l)===sk):[];
+    return`<tbody><tr class="stg"><td colspan="${cols}">${esc(sl)}</td></tr>${ls.map(row).join('')}${Array.from({length:d?2:blank[sk]},()=>row(null)).join('')}</tbody>`}).join('');
+  return`<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>مسودة قياس ${esc(it?.name||'فاضية')}</title><style>
+  @page{size:A4;margin:9mm}
+  *{box-sizing:border-box}body{font-family:Tahoma,'Segoe UI',Arial,sans-serif;margin:0 auto;max-width:192mm;color:#111;font-size:11.5px}
+  header{display:flex;align-items:center;gap:10px;border-bottom:2px solid #111;padding-bottom:5px;margin-bottom:7px}h1{font-size:17px;margin:0;flex:1}
+  .tag{border:1.5px solid #111;padding:2px 12px;font-weight:700;font-size:13px}
+  .f{display:flex;flex-wrap:wrap;gap:8px 16px;margin:7px 0}.f span{display:flex;align-items:flex-end;gap:5px;white-space:nowrap}.f .g{flex:1}
+  .ln{flex:1;display:inline-block;border-bottom:1px dotted #333;min-height:17px;padding:0 3px;font-weight:700;white-space:normal}
+  table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border:1px solid #777;padding:2px 5px;text-align:right;overflow-wrap:anywhere}
+  th{background:#eee;font-size:10.5px;text-align:center}tbody td{height:8mm}tr{break-inside:avoid}thead{display:table-header-group}
+  .stg{break-after:avoid}.stg td{background:#eee;font-weight:700;height:5.5mm}.c{text-align:center}.rec{color:#555}
+  td.code{font-family:Consolas,monospace;direction:ltr;font-size:10.5px}
+  .end{break-inside:avoid}.box{border:1px solid #777;padding:4px 7px;min-height:15mm;margin:7px 0}.hint{color:#444;font-size:10px;margin:5px 0;line-height:1.6}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  </style></head><body>
+  <header><h1>ورقة قياس تركيبة منتج</h1><span class="tag">مسودة</span></header>
+  <div class="f"><span class="g">المنتج ${line(it?.name)}</span><span>كود الصنف ${line(it?.sku)}</span></div>
+  <div class="f"><span>التاريخ ${line('','26mm')}</span><span class="g">اسم الموظف ${line()}</span><span class="g">الفرع / القسم ${line()}</span></div>
+  <div class="f"><span class="g">ناتج الباتش الفعلي ${line()}</span><span>الوحدة ${line(it?.unit,'22mm')}</span>${d?`<span>المسجل: ${fmt(d.yieldQty)} ${esc(it?.unit||'')} · ${esc(d.code)} (${ST[d.status]||''})</span>`:''}</div>
+  <table><colgroup><col style="width:9mm"><col style="width:20mm"><col>${d?'<col style="width:18mm">':''}<col style="width:23mm"><col style="width:16mm">${d?'<col style="width:14mm">':''}<col style="width:15mm"><col style="width:36mm"></colgroup>
+  <thead><tr><th>م</th><th>الكود</th><th>الصنف</th>${d?'<th>الكمية المسجلة</th>':''}<th>${d?'الكمية الفعلية':'الكمية'}</th><th>الوحدة</th>${d?'<th>هالك ٪ مسجل</th>':''}<th>هالك ٪${d?' فعلي':''}</th><th>ملاحظات</th></tr></thead>${body}</table>
+  <div class="end"><p class="hint">الكمية: الصافي اللي دخل الباتش من غير الهالك. هالك ٪ = كمية الهالك ÷ الكمية × 100. لو الوحدة شيكارة أو علبة أو جركن، اكتب وزن الواحدة في الملاحظات.</p>
+  <div class="f"><span>عدد العمال ${line('','14mm')}</span><span>ساعات الشغل ${line('','14mm')}</span><span class="g">إجمالي العمالة للباتش (ج.م) ${line()}</span></div>
+  <div class="f"><span class="g">أوفرهيد للباتش: كهرباء، غاز، صيانة (ج.م) ${line()}</span></div>
+  <div class="box">ملاحظات التصنيع (درجة الحرارة، وقت الخبز، ترتيب الخلط):</div>
+  <div class="f"><span class="g">توقيع الموظف ${line()}</span><span class="g">مراجعة ${line()}</span><span>اتدخلت في البرنامج يوم ${line('','24mm')}</span></div></div>
+  </body></html>`;
+}
+function printBomSheet(id){const w=window.open('','_blank');if(!w){toast('المتصفح منع فتح نافذة جديدة، سمحله وجرب تاني','bad');return}
+  w.document.write(bomSheetHtml(id));w.document.close();setTimeout(()=>{try{w.focus();w.print()}catch(e){}},300)}
 async function exportCalc(){
   if(!lastCalc||!window.XLSX)return;
   const {it,qty,rows}=lastCalc;
@@ -571,6 +614,8 @@ document.addEventListener('click',async e=>{
   else if(a==='delBom'){if(arm(b,'دوس تاني للمسح')){await del('boms',view.id);draft=null;view.id=null;toast('اتمسحت.');render()}}
   else if(a==='toCalc'){const d=byId('boms',view.id);view={tab:'calc',id:d.itemId};render()}
   else if(a==='bomPdf')printBomPdf(view.id);
+  else if(a==='bomSheet')printBomSheet(view.id);
+  else if(a==='blankSheet')printBomSheet();
   else if(a==='syncCost'){const bom=byId('boms',view.id),it=byId('items',b.dataset.id);if(!bom||!it)return;
     const cost=bomCost(bom).unit;
     if(arm(b,'متأكد؟ حدّث')){await put('items',it.id,Object.assign({},it,{cost}),`تحديث التكلفة من قائمة المواد ${bom.code} (${money(cost)} ج.م)`);toast('اتحدثت تكلفة الصنف.');render()}}
