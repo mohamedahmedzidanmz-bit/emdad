@@ -536,7 +536,7 @@ function printBomPdf(id){const w=window.open('','_blank');if(!w){toast('المت
    No prices on purpose: they come from the item records, not from the floor. */
 function bomSheetHtml(id){
   const d=id?byId('boms',id):null;if(id&&!d)return'';
-  const it=d?byId('items',d.itemId):null,blank={dough:7,filling:5,finish:4,pack:4};
+  const it=d?byId('items',d.itemId):null,blank={dough:10,filling:5,finish:4,pack:2};
   const line=(v,w)=>`<b class="ln" style="min-width:${w||'30mm'}">${v?esc(v):''}</b>`;
   let k=0;
   const row=l=>{const li=l&&byId('items',l.itemId);k++;
