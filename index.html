@@ -3503,11 +3503,30 @@ function notesReportRows(){
   });
   return rows.sort((a,b)=>(b.date||'').localeCompare(a.date||'')||b.ts-a.ts);
 }
+const NOTE_TYPES=[['all','الكل'],['pos','أوامر شراء'],['grns','استلام'],['issues','صرف'],['rreturns','مرتجع استلام'],['ireturns','مرتجع صرف'],['shipments','شحن']];
+function notesReportFiltered(){
+  const R=periodRange();
+  return notesReportRows().filter(r=>(ui.noteType==='all'||!ui.noteType||ui.noteType===r.col)&&(!r.date||inR(r.date,R))&&match(r.no,r.party,r.notes,r.label));
+}
 function renderNotesReport(){
-  const rows=notesReportRows().filter(r=>match(r.no,r.party,r.notes,r.label));
+  const rows=notesReportFiltered();
   const row=r=>`<tr class="click" data-a="${r.act}" data-id="${r.id}"><td>${esc(r.label)}</td><td>${code(r.no)}</td><td class="code">${r.date||'—'}</td><td>${esc(r.party)}</td><td>${esc(r.notes)}</td></tr>`;
-  return head('ملاحظات الحركات','كل أمر شراء، إذن استلام، إذن صرف، مرتجع، أو شحنة عليه ملاحظة مسجّلة — من كل أنحاء البرنامج في صفحة واحدة.',searchBox('رقم، جهة، أو نص الملاحظة'))+
-  `<section class="panel">${gtbl(['النوع','الرقم','التاريخ','الجهة','الملاحظة'],rows,row,'مفيش حركات عليها ملاحظات دلوقتي.')}</section>`;
+  return head('ملاحظات الحركات','كل أمر شراء، إذن استلام، إذن صرف، مرتجع، أو شحنة عليه ملاحظة مسجّلة — من كل أنحاء البرنامج في صفحة واحدة.',
+    periodTools()+seg('noteType',NOTE_TYPES)+searchBox('رقم، جهة، أو نص الملاحظة')+(canEditMod('reports')?`<button class="btn" data-a="notesPdf">PDF</button><button class="btn pri" data-a="notesXlsx">تصدير Excel</button>`:''))+
+  `<section class="panel">${gtbl(['النوع','الرقم','التاريخ','الجهة','الملاحظة'],rows,row,'مفيش حركات عليها ملاحظات بالفلتر ده.')}</section>`;
+}
+function notesReportPdfHtml(rows){
+  const c=cfg(),R=periodRange();
+  const trs=rows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r.label)}</td><td>${esc(r.no)}</td><td>${esc(r.date||'—')}</td><td>${esc(r.party)}</td><td>${esc(r.notes)}</td></tr>`).join('');
+  return`<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>ملاحظات الحركات</title><style>
+  body{font-family:Tahoma,'Segoe UI',Arial,sans-serif;padding:28px;color:#222}
+  h1{font-size:20px;margin:0 0 2px}.sub{color:#666;margin:0 0 18px;font-size:13px}
+  table{width:100%;border-collapse:collapse}th,td{border:1px solid #ccc;padding:8px 10px;text-align:right;font-size:12px}th{background:#f3f0f5}
+  @media print{body{padding:0}}
+  </style></head><body>
+  <h1>ملاحظات الحركات</h1><p class="sub">${esc(c.company||'')} · ${R[2]} (${R[0]} لـ ${R[1]})</p>
+  <table><thead><tr><th>#</th><th>النوع</th><th>الرقم</th><th>التاريخ</th><th>الجهة</th><th>الملاحظة</th></tr></thead><tbody>${trs}</tbody></table>
+  </body></html>`;
 }
 async function loadXLSX(){
   if(window.XLSX)return window.XLSX;
@@ -3830,6 +3849,17 @@ const ACT={
     try{const X=await loadXLSX();const buf=X.write(buildWorkbook(X,D),{bookType:'xlsx',type:'array'});
       if(!downloadsNS){toast('تنزيل الملفات شغال في النسخة المنشورة بس','bad');return}
       try{await downloadsNS.save({filename:`تقرير الإدارة ${D.R[0]} - ${D.R[1]}.xlsx`,data:buf});toast('اتحفظ ملف Excel')}catch(e){toast(e&&e.code==='declined'?'اتلغى التنزيل':'التنزيل مش متاح هنا: '+((e&&e.message)||''),'bad')}
+    }finally{b.disabled=false;b.textContent=t}
+  }),
+  notesPdf:()=>{const rows=notesReportFiltered();const w=window.open('','_blank');if(!w){toast('المتصفح منع فتح نافذة جديدة، سمحله وجرب تاني','bad');return}
+    w.document.write(notesReportPdfHtml(rows));w.document.close();setTimeout(()=>{try{w.focus();w.print()}catch(e){}},300)},
+  notesXlsx:(d,b)=>run(async()=>{
+    const rows=notesReportFiltered();b.disabled=true;const t=b.textContent;b.textContent='بنجهّز الملف…';
+    try{const X=await loadXLSX();const ws=X.utils.aoa_to_sheet([['النوع','الرقم','التاريخ','الجهة','الملاحظة'],...rows.map(r=>[r.label,r.no,r.date||'',r.party,r.notes])]);
+      ws['!cols']=[{wch:14},{wch:20},{wch:12},{wch:24},{wch:60}];const wb=X.utils.book_new();wb.Workbook={Views:[{RTL:true}]};X.utils.book_append_sheet(wb,ws,'ملاحظات الحركات');
+      const buf=X.write(wb,{bookType:'xlsx',type:'array'});
+      if(!downloadsNS){toast('تنزيل الملفات شغال في النسخة المنشورة بس','bad');return}
+      try{await downloadsNS.save({filename:'ملاحظات الحركات.xlsx',data:buf});toast('اتحفظ ملف Excel')}catch(e){toast(e&&e.code==='declined'?'اتلغى التنزيل':'التنزيل مش متاح هنا: '+((e&&e.message)||''),'bad')}
     }finally{b.disabled=false;b.textContent=t}
   }),
   dismissReq:d=>run(async()=>{await remove('requests',d.id);toast('اترفض الطلب')}),
