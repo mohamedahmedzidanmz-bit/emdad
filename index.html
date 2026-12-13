@@ -2790,11 +2790,15 @@ function inspectForm(id){
   </div>${formActions('اعتمد نتيجة الفحص')}</form>`,
   async fd=>{
     const cur=byId('inspections',id);if(!cur||(cur.status!=='pending'&&!drawerNos.QC)){toast('اللوط ده اتفحص قبل كده من حد تاني','bad');return}
+    // the form was built from `x` when the drawer opened; if the GRN's quantity got corrected while it stayed
+    // open, `x.qty` (and the "الكمية المقبولة" cap/default computed from it) is stale - accepting against it would
+    // silently bill and stock-in the old wrong quantity. Block and make them reopen with the current numbers.
+    if(+cur.qty!==+x.qty){toast('كمية اللوط اتغيّرت وانت فاتح شاشة الفحص. اقفلها وافتحها تاني عشان تفحص على الكمية الصح.','bad');return}
     drawerNos.QC=1;
-    const d=Object.fromEntries(fd);let acc=Math.min(x.qty,Math.max(0,+d.accepted||0));if(d.decision==='reject')acc=0;const rej=Math.round((x.qty-acc)*1000)/1000;
+    const d=Object.fromEntries(fd);let acc=Math.min(cur.qty,Math.max(0,+d.accepted||0));if(d.decision==='reject')acc=0;const rej=Math.round((cur.qty-acc)*1000)/1000;
     const ncr=rej>0?genNo('NCR'):'';
     await patch('inspections',id,{status:'done',sample:+d.sample,crit:+d.crit||0,major:+d.major||0,minor:+d.minor||0,specsMatch:d.specsMatch||'',decision:d.decision,accepted:acc,rejected:rej,notes:d.notes,ncr,inspectedAt:today(),inspectedBy:me.id||''},`فحص: ${QC_D[d.decision][0]} · مقبول ${num(acc,2)}${rej?' · مرفوض '+num(rej,2):''}${d.specsMatch==='no'?' · مش مطابق للمواصفات':''}`);
-    if(acc>0){await addMovement(x.itemId,acc,'receipt',x.no,`لوط ${x.lot}${x.expiry?' · صلاحية حتى '+x.expiry:''}`,null,{key:'QC-'+id,price:x.price?Math.round(+x.price*(1-Math.min(100,+x.discPct||0)/100)*10000)/10000:null});await billForAcceptedInspection(x,acc)}
+    if(acc>0){await addMovement(cur.itemId,acc,'receipt',cur.no,`لوط ${cur.lot}${cur.expiry?' · صلاحية حتى '+cur.expiry:''}`,null,{key:'QC-'+id,price:cur.price?Math.round(+cur.price*(1-Math.min(100,+cur.discPct||0)/100)*10000)/10000:null});await billForAcceptedInspection(cur,acc)}
     toast(acc>0?`دخل المخزون ${num(acc,2)} ${itemUnit(x.itemId)}${ncr?` · اتفتح ${ncr}`:''}`:`اللوط اترفض · اتفتح ${ncr}`);
   },body=>{
     const f=body.querySelector('form'),h=body.querySelector('#qcHint');
