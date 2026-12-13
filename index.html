@@ -1970,7 +1970,7 @@ function issueForm(itemId,kind,pre){
     ${deptField}
     ${sel('المخزن','whId',whOpts(),'',{full:true})}
     ${fld(isBranch?'تاريخ التسليم':'تاريخ الصرف','date',{type:'date',value:pre.date||today(),req:true})}
-    ${isBranch?'':fld('رقم السند الورقي / أمر التشغيل','wo',{value:pre.wo||'',attrs:'dir="ltr" placeholder="WO-..."',hint:'رقم السند من الدفتر، عشان تسلسل الأذون يتراجع'})}
+    ${isBranch?fld('رقم السند الداخلي','wo',{value:pre.wo||'',attrs:'dir="ltr"',hint:'رقم سند التسليم الداخلي بتاع الفرع'}):fld('رقم السند الورقي / أمر التشغيل','wo',{value:pre.wo||'',attrs:'dir="ltr" placeholder="WO-..."',hint:'رقم السند من الدفتر، عشان تسلسل الأذون يتراجع'})}
     ${fld(isBranch?'اسم المستلم في الفرع':'اسم المستلم','by',{value:pre.by||''})}
   </div>${deptList.length?'':`<datalist id="depts">${depts.map(d=>`<option value="${esc(d)}">`).join('')}</datalist>`}
   <h3 class="sec">الأصناف</h3>${linesBlock(pre.lines&&pre.lines.length?pre.lines:[{itemId}],{np:true})}
