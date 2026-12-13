@@ -317,6 +317,7 @@ function bomForm(id){
     ${locked?`<button class="btn" data-act="newVersion">نسخة جديدة للتعديل</button>${d.status==='approved'?'<button class="btn" data-act="toCalc">احسب احتياج</button><button class="btn" data-act="archive">أرشفة</button>':''}`
       :`<button class="btn pri" data-act="saveBom">احفظ</button>${isNew?'':'<button class="btn" data-act="approve">اعتمد</button>'}`}
     ${isNew?'':'<button class="btn bad" data-act="delBom">امسح</button>'}</div>
+  ${d.costSnapshot&&Math.abs(c.unit-d.costSnapshot.unit)>0.005?`<div class="note warn">تكلفة الوحدة الحالية (بأسعار اليوم) ${money(c.unit)}، مختلفة عن ${money(d.costSnapshot.unit)} وقت ما اتعتمدت القائمة دي (${new Date(d.costSnapshot.at).toLocaleDateString('ar-EG')}) — غالبًا سعر خامة اتغيّر في إمداد من ساعتها.</div>`:''}
   <div class="cols">
     <div style="display:flex;flex-direction:column;gap:14px;min-width:0">
       <section class="panel"><div class="form">
@@ -332,7 +333,7 @@ function bomForm(id){
         <tbody>${lines}</tbody><tfoot><tr><td colspan="5">إجمالي تكلفة الخامات</td><td class="num">${money(c.matTotal)}</td><td></td></tr>${(n(d.labor)||n(d.overhead))?`<tr><td colspan="5">عمالة وأوفرهيد</td><td class="num">${money(n(d.labor)+n(d.overhead))}</td><td></td></tr>`:''}<tr><td colspan="5">إجمالي تكلفة الباتش</td><td class="num">${money(c.total)}</td><td></td></tr></tfoot></table></div></section>
     </div>
     <aside style="display:flex;flex-direction:column;gap:14px;min-width:0">
-      <section class="panel kv"><div><span>تكلفة الباتش</span><b>${money(c.total)}</b></div><div><span>ناتج الباتش</span><b>${fmt(d.yieldQty)} ${esc(it?.unit||'')}</b></div><div><span>تكلفة ${esc(it?.unit||'الوحدة')}</span><b class="big">${money(c.unit)}</b></div>${it&&n(it.cost)?`<div><span>التكلفة المسجلة للصنف</span><b>${money(it.cost)}</b></div>`:''}</section>
+      <section class="panel kv"><div><span>تكلفة الباتش</span><b>${money(c.total)}</b></div><div><span>ناتج الباتش</span><b>${fmt(d.yieldQty)} ${esc(it?.unit||'')}</b></div><div><span>تكلفة ${esc(it?.unit||'الوحدة')}</span><b class="big">${money(c.unit)}</b></div>${d.costSnapshot?`<div><span>تكلفة ${esc(it?.unit||'الوحدة')} وقت الاعتماد</span><b>${money(d.costSnapshot.unit)}<span class="sub">${new Date(d.costSnapshot.at).toLocaleDateString('ar-EG')}</span></b></div>`:''}${it&&n(it.cost)?`<div><span>التكلفة المسجلة للصنف</span><b>${money(it.cost)}</b></div>`:''}</section>
       ${c.total?`<section class="panel"><div class="panel-h"><h2>التكلفة حسب المرحلة</h2></div><div class="kv">${STAGES.filter(([k])=>stageCost[k]).map(([k,l])=>`<div style="flex-wrap:wrap"><span>${l}</span><b>${money(stageCost[k]/(n(d.yieldQty)||1))} <span class="hint">للوحدة · ${pct(stageCost[k])}</span></b><i class="bar-s" style="--w:${pct(stageCost[k])}"></i></div>`).join('')}${(n(d.labor)||n(d.overhead))?`<div style="flex-wrap:wrap"><span>عمالة وأوفرهيد</span><b>${money((n(d.labor)+n(d.overhead))/(n(d.yieldQty)||1))} <span class="hint">للوحدة · ${pct(n(d.labor)+n(d.overhead))}</span></b><i class="bar-s" style="--w:${pct(n(d.labor)+n(d.overhead))}"></i></div>`:''}</div></section>`:''}
       ${vers.length>1?`<section class="panel"><div class="panel-h"><h2>النسخ</h2></div><div class="kv">${vers.map(v=>`<div><button class="lnk" data-open="${esc(v.id)}">v${v.version}</button><span class="pill p-${v.status}">${ST[v.status]}</span></div>`).join('')}</div></section>`:''}
       ${(d.hist||[]).length?`<section class="panel"><div class="panel-h"><h2>السجل</h2></div><div class="kv">${[...d.hist].reverse().slice(0,8).map(h=>`<div><span>${esc(h.a)}</span><span class="sub">${new Date(h.t).toLocaleDateString('ar-EG')}</span></div>`).join('')}</div></section>`:''}
@@ -370,6 +371,9 @@ async function saveBom(status){
   if(isNew){version=(bomsOf(it.id)[0]?.version||0)+1;id=safeId(`BOM-${it.sku||it.id}-${version}`)}
   const body={code:id,itemId:it.id,version,status:status||'draft',yieldQty:n(d.yieldQty),notes:d.notes||'',labor:n(d.labor),overhead:n(d.overhead),lines};
   if(d.sample)body.sample=true;
+  // freeze the cost math at the moment of approval, so reopening the BOM later still shows what it cost when approved,
+  // even after raw-material prices change in إمداد - without this the displayed cost silently drifts with no record of the old number.
+  if(status==='approved'){const cn=bomCost(Object.assign({id},body));body.costSnapshot={matTotal:cn.matTotal,labor:cn.labor,overhead:cn.overhead,total:cn.total,unit:cn.unit,at:now()}}
   if(status==='approved'){for(const o of S.boms.filter(b=>b.itemId===it.id&&b.status==='approved'&&b.id!==id))await put('boms',o.id,Object.assign({},o,{status:'archived'}),`اتأرشفت لما v${version} اتعتمدت`)}
   await put('boms',id,body,isNew?'إنشاء':status==='approved'?'اعتماد':'تعديل');
   draft=null;view.id=id;toast(status==='approved'?'القائمة اتعتمدت.':'اتحفظت.');render();
@@ -512,10 +516,12 @@ function bomPdfHtml(id){
   tfoot td{font-weight:700;background:#f7f5f7}
   .num{text-align:left;direction:ltr}
   .foot{margin-top:18px;font-size:12px;color:#888}
+  .warn{background:#fff1d6;color:#9a5b00;padding:8px 12px;border-radius:6px;font-size:12.5px;margin-bottom:14px}
   @media print{body{padding:0}}
   </style></head><body>
   <h1>تركيبة ${esc(it?.name||'—')} <span class="code">${esc(it?.sku||it?.id||'')}</span></h1>
   <p class="sub">كود القائمة ${esc(d.code)} · ${ST[d.status]||''} · v${d.version}</p>
+  ${d.costSnapshot&&Math.abs(c.unit-d.costSnapshot.unit)>0.005?`<p class="warn">تكلفة الوحدة هنا بأسعار اليوم (${money(c.unit)})، مختلفة عن وقت اعتماد القائمة (${money(d.costSnapshot.unit)} بتاريخ ${new Date(d.costSnapshot.at).toLocaleDateString('ar-EG')}).</p>`:''}
   <div class="kv"><div><small>ناتج الباتش</small><b>${fmt(d.yieldQty)} ${esc(it?.unit||'')}</b></div><div><small>تكلفة الباتش</small><b>${money(c.total)}</b></div><div><small>تكلفة ${esc(it?.unit||'الوحدة')}</small><b>${money(c.unit)}</b></div>${d.notes?`<div><small>ملاحظات التصنيع</small><b>${esc(d.notes)}</b></div>`:''}</div>
   <table><thead><tr><th class="code">الكود</th><th>الصنف</th><th class="num">الكمية</th><th>الوحدة</th><th class="num">هالك ٪</th><th class="num">سعر الوحدة</th><th class="num">التكلفة</th></tr></thead>
   <tbody>${rowsHtml}</tbody><tfoot><tr><td colspan="6">إجمالي تكلفة الخامات</td><td class="num">${money(c.matTotal)}</td></tr>${(c.labor||c.overhead)?`<tr><td colspan="6">عمالة وأوفرهيد</td><td class="num">${money(c.labor+c.overhead)}</td></tr>`:''}<tr><td colspan="6">إجمالي تكلفة الباتش</td><td class="num">${money(c.total)}</td></tr></tfoot></table>
