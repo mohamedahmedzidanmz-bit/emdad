@@ -265,14 +265,15 @@ function bomList(){
     <td class="num">${fmt(b.yieldQty)} ${esc(it?.unit||'')}</td>
     <td class="num">${(b.lines||[]).length}</td>
     <td class="num">${money(c.unit)}</td>
-    <td><span class="pill p-${b.status}">${ST[b.status]}</span></td></tr>`}).join('');
+    <td><span class="pill p-${b.status}">${ST[b.status]}</span></td>
+    <td><button class="x" data-rowpdf="${esc(b.id)}" title="PDF بالتركيبة" aria-label="PDF بالتركيبة">🖶</button></td></tr>`}).join('');
   return `<div class="bar"><h1>قوائم المواد</h1><span class="grow"></span>
     <input class="search" id="q" type="search" placeholder="دوّر بالمنتج أو الكود" value="${esc(q)}" aria-label="بحث">
     <button class="btn pri" data-act="newBom">قائمة جديدة</button></div>
   ${hasSample()?`<div class="note">البيانات اللي عليها علامة «مثال» تجريبية عشان تشوف البرنامج شغال إزاي. <button class="lnk" data-act="clearSample">امسح بيانات المثال</button></div>`:''}
   <div class="stat"><div><b>${S.boms.length}</b><span>قوائم مواد</span></div><div><b>${appr.length}</b><span>معتمدة</span></div><div><b>${prods}</b><span>منتجات ليها قائمة معتمدة</span></div><div><b>${money(avg)}</b><span>متوسط تكلفة الوحدة (ج.م)</span></div></div>
   <div class="chips" role="group" aria-label="فلتر الحالة">${[['','الكل'],['approved','معتمدة'],['draft','مسودة'],['archived','مؤرشفة']].map(([k,l])=>`<button class="chip" data-fst="${k}" aria-pressed="${fSt===k}">${l}</button>`).join('')}</div>
-  <section class="panel">${list.length?`<div class="scroll"><table><thead><tr><th>الكود</th><th>المنتج</th><th>المراحل</th><th class="num">النسخة</th><th class="num">ناتج الباتش</th><th class="num">مكونات</th><th class="num">تكلفة الوحدة</th><th>الحالة</th></tr></thead><tbody>${rows}</tbody></table></div>`
+  <section class="panel">${list.length?`<div class="scroll"><table><thead><tr><th>الكود</th><th>المنتج</th><th>المراحل</th><th class="num">النسخة</th><th class="num">ناتج الباتش</th><th class="num">مكونات</th><th class="num">تكلفة الوحدة</th><th>الحالة</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
     :`<div class="empty"><b>${S.boms.length?'مفيش نتايج':'مفيش قوائم مواد لسه'}</b>${S.boms.length?'جرّب كلمة تانية أو شيل الفلتر.':(S.items.length?'دوس «قائمة جديدة» واختار المنتج ومكوناته.':'ابدأ من «الأصناف»: استورد ملف الأصناف من Excel، وبعدين اعمل أول قائمة.')}</div>`}</section>`;
 }
 
@@ -310,6 +311,7 @@ function bomForm(id){
       +(locked?'':`<tr class="stg-add"><td colspan="7"><button class="lnk" data-act="addLine" data-stage="${sk}">+ مكوّن لل${ss}</button></td></tr>`)}).join('');
   return `<div class="crumb"><button data-act="back">قوائم المواد</button> / ${isNew?'جديدة':esc(d.code)}</div>
   <div class="bar"><h1>${isNew?'قائمة مواد جديدة':esc(it?.name||d.code)}</h1>${isNew?'':`<span class="pill p-${d.status}">${ST[d.status]}</span>`}${ps.length?`<span class="pill p-draft">${ps.length===1?'مرحلة واحدة':ps.length===2?'مرحلتين':'3 مراحل'}</span>`:''}<span class="grow"></span>
+    ${isNew?'':'<button class="btn" data-act="bomPdf">PDF بالتركيبة</button>'}
     ${locked?`<button class="btn" data-act="newVersion">نسخة جديدة للتعديل</button>${d.status==='approved'?'<button class="btn" data-act="toCalc">احسب احتياج</button><button class="btn" data-act="archive">أرشفة</button>':''}`
       :`<button class="btn pri" data-act="saveBom">احفظ</button>${isNew?'':'<button class="btn" data-act="approve">اعتمد</button>'}`}
     ${isNew?'':'<button class="btn bad" data-act="delBom">امسح</button>'}</div>
@@ -480,6 +482,42 @@ async function createRfq(x){
     status:'open',quotes:[],invited:{},date:ymd(0),ts:now()},'إنشاء من قوائم المواد');
   return id;
 }
+/* print-ready recipe sheet: one page per product, code + full component list by stage, meant to be printed and
+   handed to production/costing staff so they can key it into another system without reopening this screen */
+function bomPdfHtml(id){
+  const d=byId('boms',id);if(!d)return'';
+  const it=byId('items',d.itemId);
+  const c=bomCost(d);
+  const stageCost={};d.lines.forEach((l,k)=>{const s=lineStage(l);stageCost[s]=(stageCost[s]||0)+(c.rows[k]?.c||0)});
+  const rowsHtml=STAGES.map(([sk,sl])=>{
+    const idx=d.lines.map((l,k)=>[l,k]).filter(([l])=>lineStage(l)===sk);
+    if(!idx.length)return'';
+    return`<tr class="stg"><td colspan="6">${esc(sl)}</td><td class="num">${money(stageCost[sk])}</td></tr>`+
+      idx.map(([l,k])=>{const li=byId('items',l.itemId),row=c.rows[k];
+        return`<tr><td class="code">${esc(li?.sku||li?.id||'')}</td><td>${esc(li?.name||'صنف محذوف')}</td><td class="num">${fmt(l.qty,4)}</td><td>${esc(l.unit||li?.unit||'')}</td><td class="num">${fmt(l.scrap)}</td><td class="num">${money(row?.uc)}</td><td class="num">${money(row?.c)}</td></tr>`}).join('');
+  }).join('');
+  return`<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>تركيبة ${esc(d.code)}</title><style>
+  body{font-family:Tahoma,'Segoe UI',Arial,sans-serif;padding:28px;color:#222}
+  h1{font-size:20px;margin:0 0 2px}.sub{color:#666;margin:0 0 18px;font-size:13px}
+  .kv{display:flex;gap:28px;margin-bottom:14px;font-size:14px;flex-wrap:wrap}.kv small{display:block;color:#888;font-size:11px}.kv b{display:block;margin-top:2px}
+  table{width:100%;border-collapse:collapse}th,td{border:1px solid #ccc;padding:7px 9px;text-align:right;font-size:12.5px}th{background:#f3f0f5}
+  td.code,th.code{font-family:ui-monospace,Consolas,monospace;direction:ltr;text-align:right}
+  tr.stg td{background:#f3f0f5;font-weight:700}
+  tfoot td{font-weight:700;background:#f7f5f7}
+  .num{text-align:left;direction:ltr}
+  .foot{margin-top:18px;font-size:12px;color:#888}
+  @media print{body{padding:0}}
+  </style></head><body>
+  <h1>تركيبة ${esc(it?.name||'—')} <span class="code">${esc(it?.sku||it?.id||'')}</span></h1>
+  <p class="sub">كود القائمة ${esc(d.code)} · ${ST[d.status]||''} · v${d.version}</p>
+  <div class="kv"><div><small>ناتج الباتش</small><b>${fmt(d.yieldQty)} ${esc(it?.unit||'')}</b></div><div><small>تكلفة الباتش</small><b>${money(c.total)}</b></div><div><small>تكلفة ${esc(it?.unit||'الوحدة')}</small><b>${money(c.unit)}</b></div>${d.notes?`<div><small>ملاحظات التصنيع</small><b>${esc(d.notes)}</b></div>`:''}</div>
+  <table><thead><tr><th class="code">الكود</th><th>الصنف</th><th class="num">الكمية</th><th>الوحدة</th><th class="num">هالك ٪</th><th class="num">سعر الوحدة</th><th class="num">التكلفة</th></tr></thead>
+  <tbody>${rowsHtml}</tbody><tfoot><tr><td colspan="6">إجمالي تكلفة الباتش</td><td class="num">${money(c.total)}</td></tr></tfoot></table>
+  <p class="foot">اتطبع من قوائم المواد · ${new Date().toLocaleDateString('ar-EG')}</p>
+  </body></html>`;
+}
+function printBomPdf(id){const w=window.open('','_blank');if(!w){toast('المتصفح منع فتح نافذة جديدة، سمحله وجرب تاني','bad');return}
+  w.document.write(bomPdfHtml(id));w.document.close();setTimeout(()=>{try{w.focus();w.print()}catch(e){}},300)}
 async function exportCalc(){
   if(!lastCalc||!window.XLSX)return;
   const {it,qty,rows}=lastCalc;
@@ -503,6 +541,7 @@ let armed=null;
 function arm(btn,label){if(armed===btn){armed=null;return true}if(armed){armed.classList.remove('armed')}armed=btn;const old=btn.textContent;btn.classList.add('armed');btn.textContent=label;setTimeout(()=>{if(armed===btn){armed=null;btn.classList.remove('armed');btn.textContent=old}},3500);return false}
 document.addEventListener('click',async e=>{
   const tab=e.target.closest('.tab');if(tab){draft=null;setTab(tab.dataset.tab);return}
+  const rowPdf=e.target.closest('[data-rowpdf]');if(rowPdf){printBomPdf(rowPdf.dataset.rowpdf);return}
   const open=e.target.closest('[data-open]');if(open){draft=null;view={tab:'boms',id:open.dataset.open};render();return}
   const itr=e.target.closest('[data-item]');if(itr){view={tab:'items',id:itr.dataset.item};render();return}
   const fst=e.target.closest('[data-fst]');if(fst){fSt=fst.dataset.fst;render();return}
@@ -519,6 +558,7 @@ document.addEventListener('click',async e=>{
   else if(a==='newVersion'){const d=byId('boms',view.id);draft={itemId:d.itemId,version:0,status:'draft',yieldQty:d.yieldQty,notes:d.notes,lines:JSON.parse(JSON.stringify(d.lines)),_for:'new'};if(d.sample)draft.sample=true;view.id='new';render();toast('دي نسخة جديدة من القائمة. عدّل واحفظ، والقديمة فضلت زي ما هي.')}
   else if(a==='delBom'){if(arm(b,'دوس تاني للمسح')){await del('boms',view.id);draft=null;view.id=null;toast('اتمسحت.');render()}}
   else if(a==='toCalc'){const d=byId('boms',view.id);view={tab:'calc',id:d.itemId};render()}
+  else if(a==='bomPdf')printBomPdf(view.id);
   else if(a==='exportCalc')exportCalc();
   else if(a==='rfq'){const x=lastCalc?.rows.find(r=>r.it?.id===b.dataset.rid);if(!x||openRfq(x.it.id))return;b.disabled=true;try{const id=await createRfq(x);toast(`اتفتح ${id} في إمداد لـ ${fmt(Math.ceil(x.short))} ${x.it.unit} ${x.it.name}.`)}catch(e){b.disabled=false}}
   else if(a==='rfqAll'){const xs=lastCalc.rows.filter(x=>x.short>0&&x.it&&!openRfq(x.it.id));if(!arm(b,`متأكد؟ هيتفتح ${xs.length} طلب`))return;b.disabled=true;let ok=0;for(const x of xs){try{await createRfq(x);ok++}catch(e){break}}if(ok)toast(`اتفتح ${ok} طلب عرض سعر في إمداد.`)}
