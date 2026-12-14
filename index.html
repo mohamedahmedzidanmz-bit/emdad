@@ -1699,7 +1699,7 @@ function rvBar(col,x){
    changed item). The before-state is kept in rvLog ({to:'edited', before}) so the error report can show exactly
    what changed. Posted vouchers can't be edited; a voucher with returns against it can't either (cancel instead). */
 const canFixDoc=(col,x)=>x&&activeDoc(x)&&!isPosted(x)&&(canEditMod(viewOfCol(col))||canPost());
-const snap=x=>({dept:x.dept,wo:x.wo,date:x.date,supplierId:x.supplierId,dn:x.dn,paperNo:x.paperNo,lines:clone(x.lines||[]),billAdj:clone(x.billAdj||{})});
+const snap=x=>({poNo:x.poNo||'',dept:x.dept,wo:x.wo,date:x.date,supplierId:x.supplierId,dn:x.dn,paperNo:x.paperNo,lines:clone(x.lines||[]),billAdj:clone(x.billAdj||{})});
 function openIssueEdit(id){
   const s=byId('issues',id);if(!canFixDoc('issues',s)){toast('الإذن ده مينفعش يتعدّل','bad');return}
   if((s.lines||[]).some(l=>l.returned)){toast('الإذن ده عليه مرتجع، مينفعش يتعدّل. كلّم المدير يلغيه وسجّله تاني','bad');return}
@@ -1728,8 +1728,21 @@ async function saveIssueEdit(id,fd,lines,isBranch){
   toast(`اتعدّل ${cur.no} ورجع للمراجعة`);
 }
 // receipts: header fields always (until posted); quantities/prices only while every lot is still waiting for QC
-function grnEditForm(id){
-  const g=byId('grns',id);if(!canFixDoc('grns',g)||g.status==='void'){toast('الإذن ده مينفعش يتعدّل','bad');return}
+/* which purchase order a receipt belongs to can be set, changed or removed while the receipt is still editable. The order's
+   received quantities follow: what this receipt had on an order is dropped, then its current lines are added to the new one. */
+const canLinkPo=()=>['admin','manager','purchasing','warehouse'].includes(myRole()); // same people the database lets write pos
+const poChoices=(sid,keep)=>S.pos.filter(p=>p.id===keep||(p.supplierId===sid&&['sent','partial','received'].includes(poStatus(p)))).sort((a,b)=>(b.ts||0)-(a.ts||0));
+function poWithout(p,grnNo){
+  const lines=clone(p.lines||[]);
+  (p.receipts||[]).filter(r=>r.grn===grnNo).forEach(r=>{let q=+r.qty||0;lines.forEach(l=>{if(q<=0||l.itemId!==r.itemId)return;const t=Math.min(q,+l.received||0);l.received=Math.round(((+l.received||0)-t)*1000)/1000;q-=t})});
+  return{lines,receipts:(p.receipts||[]).filter(r=>r.grn!==grnNo)};
+}
+function poWith(p,g,lines){ // drop then add, so saving again after a dropped connection can't count the receipt twice
+  const o=poWithout(p,g.no);
+  Object.entries(aggregate(lines)).forEach(([iid,q])=>{const l=o.lines.find(x=>x.itemId===iid);if(!l||!(q>0))return;l.received=Math.round(((+l.received||0)+q)*1000)/1000;o.receipts.push({grn:g.no,date:g.date,itemId:iid,qty:q,lot:g.lot||''})});
+  return o;
+}
+function grnEditForm(id){  const g=byId('grns',id);if(!canFixDoc('grns',g)||g.status==='void'){toast('الإذن ده مينفعش يتعدّل','bad');return}
   const ins=S.inspections.filter(x=>x.grn===g.no),qcDone=ins.some(x=>x.status==='done');
   const L=g.lines||[],bill=byId('bills','BILL-'+g.no),adj=Object.assign({},g.billAdj||{},bill?{billDiscPct:bill.billDiscPct,billDiscAmt:bill.billDiscAmt,deliveryFee:bill.deliveryFee,loadingFee:bill.loadingFee,taxPct:bill.taxPct}:{});
   // after QC the stock is in and a supplier bill exists: price/discount can still be corrected (item cost and the bill
@@ -1743,6 +1756,7 @@ function grnEditForm(id){
   openDrawer(`تعديل ${g.no}`,`<form class="main">${g.rvNote?`<div class="note warn"><span><b>ملاحظة المراجع:</b> ${esc(g.rvNote)}</span></div>`:''}
   ${qcDone?`<div class="note"><span>الإذن ده اتفحص ودخل المخزون. ${priceOk?'<b>الكمية والسعر والخصومات تقدر تعدّلهم</b>: المخزون بيتحرك بفرق الكمية، وتكلفة الصنف وفاتورة المورد بيتظبطوا بالفرق.':qpOk?'<b>الكمية والسعر تقدر تعدّلهم</b> عشان يطابقوا فاتورة المورد: المخزون بيتحرك بفرق الكمية، وتكلفة الصنف وفاتورة المورد بيتظبطوا بالفرق. الخصومات والمصاريف للمدير أو الحسابات.':'الفاتورة عليها دفعات، فتعديل الكمية والسعر والخصم للمدير أو الحسابات.'}</span></div>`:''}
   <div class="fg">${g.poId?'':sel('المورد','supplierId',S.suppliers.map(s=>[s.id,s.name]),g.supplierId,{full:true})}
+    ${canLinkPo()?`<div class="f full">${sel('أمر الشراء','poId',[],'')}<div id="poHint"></div></div>`:''}
     ${fld('تاريخ الاستلام','date',{type:'date',value:g.date,req:true})}
     ${fld('رقم إذن تسليم المورد','dn',{value:g.dn||'',attrs:'dir="ltr"'})}
     ${fld('رقم فاتورة المورد','supInv',{value:g.supInv||'',attrs:'dir="ltr"'})}
@@ -1790,6 +1804,13 @@ function grnEditForm(id){
     const billAdj=canPrice?{billDiscPct:Math.min(100,nz('billDiscPct')),billDiscAmt:nz('billDiscAmt'),deliveryFee:nz('deliveryFee'),loadingFee:nz('loadingFee'),taxPct:Math.min(100,nz('taxPct'))}:(cur.billAdj||{});
     const d={date:fd.get('date'),dn:fd.get('dn'),supInv:String(fd.get('supInv')||'').trim(),paperNo:pno,lot:String(fd.get('lot')||'').trim(),by:fd.get('by'),notes:fd.get('notes'),lines,billAdj,rv:'entered',editedAt:Date.now(),editedBy:me.id||''};
     if(!cur.poId&&fd.get('supplierId'))d.supplierId=fd.get('supplierId');
+    // purchase order: checked before anything is written
+    const oldPo=cur.poId||'',newPo=canLinkPo()&&fd.has('poId')?String(fd.get('poId')||''):oldPo,poChg=newPo!==oldPo;
+    if(poChg&&newPo){const np=byId('pos',newPo),sid=d.supplierId||cur.supplierId;
+      if(!np||!['sent','partial','received'].includes(poStatus(np))){toast('أمر الشراء ده مش متاح للاستلام','bad');return false}
+      if(np.supplierId!==sid){toast(`أمر الشراء ${np.no} على مورد تاني (${supName(np.supplierId)})`,'bad');return false}
+      const keep=lines.filter(l=>!l._rm).concat(readLines(fd));
+      if(!keep.some(l=>(np.lines||[]).some(p=>p.itemId===l.itemId))){toast(`مفيش ولا صنف من الإذن موجود في أمر الشراء ${np.no}`,'bad');return false}}
     const pairs=lines.map((l,i)=>({l,o:before[i],x:insOf(i)}));
     if(!locked){
       for(const {l,x} of pairs)if(x&&x.status==='pending'){if(l._rm)await patch('inspections',x.id,{status:'cancelled'},'اتشال من إذن الاستلام '+cur.no);else await patch('inspections',x.id,Object.assign({qty:l.qty,price:l.price,lot:d.lot,date:d.date,supplierId:d.supplierId||cur.supplierId},{discPct:+l.discPct||0}),'تعديل إذن الاستلام '+cur.no)}
@@ -1836,11 +1857,24 @@ function grnEditForm(id){
     // a fresh receipt - stock and the supplier bill only move once QC accepts it, so no stock/cost/bill logic is needed here
     const added=readLines(fd);
     for(const l of added){const ino=genNo('INS');d.lines.push(l);
-      await put('inspections',ino,Object.assign({no:ino,poId:cur.poId||'',poNo:cur.poNo||'',grn:cur.no,supplierId:d.supplierId||cur.supplierId,itemId:l.itemId,qty:l.qty,price:l.price,lot:d.lot||cur.lot,expiry:cur.expiry||'',date:d.date,status:'pending',ts:Date.now()},l.discPct?{discPct:l.discPct}:{}),'صنف اتضاف لإذن الاستلام '+cur.no)}
+      await put('inspections',ino,Object.assign({no:ino,poId:newPo,poNo:newPo?(byId('pos',newPo)||{}).no||'':'',grn:cur.no,supplierId:d.supplierId||cur.supplierId,itemId:l.itemId,qty:l.qty,price:l.price,lot:d.lot||cur.lot,expiry:cur.expiry||'',date:d.date,status:'pending',ts:Date.now()},l.discPct?{discPct:l.discPct}:{}),'صنف اتضاف لإذن الاستلام '+cur.no)}
+    if(poChg||(newPo&&added.length)){
+      const doc={no:cur.no,date:d.date,lot:d.lot||cur.lot},np=newPo&&byId('pos',newPo),op=poChg&&oldPo&&byId('pos',oldPo);
+      if(np)await patch('pos',np.id,poWith(np,doc,d.lines),(poChg?'اتربط بيه إذن الاستلام ':'تعديل إذن الاستلام ')+cur.no);
+      if(op)await patch('pos',op.id,poWithout(op,cur.no),'اتفك منه إذن الاستلام '+cur.no);
+      if(poChg){d.poId=newPo;d.poNo=np?np.no:'';
+        for(const i of S.inspections.filter(i=>i.grn===cur.no&&i.status!=='cancelled'&&(i.poId||'')!==newPo))await patch('inspections',i.id,{poId:newPo,poNo:d.poNo},'تغيير أمر الشراء لإذن الاستلام '+cur.no)}}
     d.rvLog=[...(cur.rvLog||[]),{from:rvOf(cur),to:'edited',by:me.id||'',at:d.editedAt,before:snap(cur)}];
     const prevG=Object.assign({},cur);
-    await patch('grns',id,d,[rmIdx.length?`اتشال ${rmIdx.length} صنف`:'',added.length?`اتضاف ${added.length} صنف (راح للفحص)`:''].filter(Boolean).join(' · ')||'اتعدّل بعد ملاحظة المراجع ورجع للمراجعة');await rvFixedNotify('grns',prevG);toast(`اتعدّل ${cur.no} ورجع للمراجعة`);
-  },body=>{const w=body.querySelector('#lines');if(w)w.dataset.optional='1';wireWhFilter(body,body.querySelector('form.main').whId);grnLiveTotals(body,body.querySelector('form.main'))});
+    await patch('grns',id,d,[rmIdx.length?`اتشال ${rmIdx.length} صنف`:'',added.length?`اتضاف ${added.length} صنف (راح للفحص)`:'',poChg?(newPo?`أمر الشراء بقى ${d.poNo}`:`اتفك من أمر الشراء ${cur.poNo||''}`):''].filter(Boolean).join(' · ')||'اتعدّل بعد ملاحظة المراجع ورجع للمراجعة');await rvFixedNotify('grns',prevG);toast(`اتعدّل ${cur.no} ورجع للمراجعة`);
+  },body=>{const w=body.querySelector('#lines'),f=body.querySelector('form.main');if(w)w.dataset.optional='1';wireWhFilter(body,f.whId);grnLiveTotals(body,f);
+    if(!f.poId)return;const hint=body.querySelector('#poHint'),sid=()=>f.supplierId?f.supplierId.value:g.supplierId;
+    const fill=v=>{const L=poChoices(sid(),g.poId);f.poId.innerHTML=[['',L.length?'بدون أمر شراء (استلام مباشر)':'مفيش أوامر شراء مبعوتة للمورد ده']].concat(L.map(p=>[p.id,`${p.no} · ${p.date||''} · ${(p.lines||[]).length?itemName(p.lines[0].itemId):''}${(p.lines||[]).length>1?` + ${p.lines.length-1} صنف`:''}`])).map(([k,t])=>`<option value="${esc(k)}">${esc(t)}</option>`).join('');f.poId.value=L.some(p=>p.id===v)?v:''};
+    const show=()=>{const p=f.poId.value&&byId('pos',f.poId.value);if(!p){hint.innerHTML=g.poId?'<p class="hint">الكمية هترجع «متبقي» على الأمر القديم.</p>':'';return}
+      const num0=v=>{const n=evalCalc(String(v||''));return n!=null&&isFinite(+n)?+n:0},base=poWithout(p,g.no);
+      const cur=(g.lines||[]).map((l,i)=>({itemId:l.itemId,qty:f['rm_'+i]&&f['rm_'+i].value?0:num0(f['q_'+i]?f['q_'+i].value:l.qty)})),q=aggregate(cur.filter(l=>l.qty>0));
+      hint.innerHTML=Object.entries(q).map(([iid,n])=>{const l=base.lines.find(x=>x.itemId===iid);if(!l)return`<p class="hint" style="color:var(--bad)">${esc(itemName(iid))}: مش موجود في أمر الشراء ده</p>`;const t=(+l.received||0)+n,over=t-(+l.qty||0);return`<p class="hint"${over>0?' style="color:var(--bad)"':''}>${esc(itemName(iid))}: هيبقى مستلم ${num(t,2)} من ${num(l.qty,2)}${over>0?` (زيادة ${num(over,2)})`:''}</p>`}).join('')};
+    fill(g.poId||'');show();f.addEventListener('input',show);f.addEventListener('change',e=>{if(e.target.name==='supplierId')fill('');show()});body.addEventListener('click',()=>setTimeout(show,0))});
 }
 // returns: their quantities already moved stock through linked records, so only the paperwork fields are editable
 function docHeaderEditForm(col,id){
@@ -1898,6 +1932,7 @@ function fixDiff(oldDoc,newDoc){
   if((oldDoc.wo||'')!==(newDoc.wo||''))out.push(`رقم السند: ${oldDoc.wo||'—'} ← ${newDoc.wo||'—'}`);
   if(oldDoc.date!==newDoc.date)out.push(`التاريخ: ${oldDoc.date} ← ${newDoc.date}`);
   if((oldDoc.paperNo||'')!==(newDoc.paperNo||''))out.push(`رقم السند: ${oldDoc.paperNo||'—'} ← ${newDoc.paperNo||'—'}`);
+  if('poNo'in oldDoc&&(oldDoc.poNo||'')!==(newDoc.poNo||''))out.push(`أمر الشراء: ${oldDoc.poNo||'—'} ← ${newDoc.poNo||'—'}`);
   if((oldDoc.dn||'')!==(newDoc.dn||''))out.push(`إذن المورد: ${oldDoc.dn||'—'} ← ${newDoc.dn||'—'}`);
   if(oldDoc.supplierId&&newDoc.supplierId&&oldDoc.supplierId!==newDoc.supplierId)out.push(`المورد: ${supName(oldDoc.supplierId)} ← ${supName(newDoc.supplierId)}`);
   // price diff per item only when the item sits on a single line in both versions (a paid + a free line of the same item would read as a fake price change)
