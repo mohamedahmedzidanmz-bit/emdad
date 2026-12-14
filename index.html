@@ -575,7 +575,7 @@ async function rvNotify(col,id,to,kind,text){
   try{await put('notifs',genNo('NTF'),{to,by:MY_ID(),col,recId:id,recNo:recLabel(col,d),text:text||'',kind,ts:Date.now(),read:false})}catch(e){console.error('notif',e)}
 }
 const rvFixedNotify=(col,cur)=>{if(cur&&rvOf(cur)==='returned'&&cur.returnedBy)return rvNotify(col,cur.id,cur.returnedBy,'fixed',cur.rvNote?'كانت الملاحظة: '+cur.rvNote:'')};
-const NT_VERB={returned:'رجّع لك للتصحيح',fixed:'صلّح ورجّع للمراجعة'};
+const NT_VERB={returned:'رجّع لك للتصحيح',fixed:'صلّح ورجّع للمراجعة',cancelReq:'بيطلب إلغاء',cancelOk:'وافق على طلبك ولغى',cancelNo:'رفض طلب إلغاء'};
 const ntVerb=n=>NT_VERB[n.kind]||'منشنك على';
 const myNotifs=()=>S.notifs.filter(n=>n.to===MY_ID()).sort((a,b)=>(b.ts||0)-(a.ts||0));
 const unreadNotifs=()=>myNotifs().filter(n=>!n.read);
@@ -795,7 +795,7 @@ function navCount(v){
   if(v==='inv'){const n=S.items.filter(isLow).length;return[n,n>0]}
   if(v==='ship')return[S.shipments.filter(s=>['prep','shipped','transit'].includes(s.status)).length,false];
   if(v==='rret'){const n=pendingRej().length;return[n,n>0]}
-  if(v==='appr'){const D=rvDocs();if(canPost()){const n=D.filter(d=>rvOf(d.x)==='reviewed').length;return[n,n>0]}if(canReview()){const n=D.filter(d=>rvOf(d.x)==='entered').length;return[n,n>0]}const n=D.filter(d=>rvOf(d.x)==='returned'&&d.x.createdBy===me.id).length;return[n,n>0]}
+  if(v==='appr'){const D=rvDocs();if(canPost()){const n=D.filter(d=>rvOf(d.x)==='reviewed'||pendReq(d.x)).length;return[n,n>0]}if(canReview()){const n=D.filter(d=>rvOf(d.x)==='entered').length;return[n,n>0]}const n=D.filter(d=>rvOf(d.x)==='returned'&&d.x.createdBy===me.id).length;return[n,n>0]}
   return[0,false];
 }
 // Odoo-style apps: each groups a few menus (views) under one tile on the home menu
@@ -1538,11 +1538,11 @@ function cancelIssueForm(id,redo){
   if(isPosted(s)){toast('الإذن ده اترحّل واتقفل. التصحيح بيبقى بمرتجع صرف أو إذن جديد','bad');return}
   if(!canEditMod('approve')&&!(redo&&rvOf(s)==='returned'&&canEditMod('issue'))){toast('الإلغاء للمدير بس','bad');return}
   openDrawer(redo?`إلغاء ${s.no} وإعادة إدخاله`:`إلغاء إذن ${s.no}`,`<form class="main"><div class="note"><span>الإذن مش هيتمسح: هيفضل ظاهر وعليه «ملغي» والسبب، و${rem?`<b>${num(rem,2)}</b> من الكمية المنصرفة هترجع المخزون بحركة عكسية متسجلة`:'مفيش كمية هترجع (كله اترجع قبل كده بمرتجع)'}.${redo?' <b>وبعدها هيفتحلك إذن جديد بنفس البيانات، تصلّح فيه وتحفظ.</b>':''}</span></div>
-  <div class="fg">${area('سبب الإلغاء','reason',redo&&s.rvNote?'تصحيح: '+s.rvNote:'')}</div>${formActions(redo?'ألغي وافتح إذن جديد':'ألغي الإذن')}</form>`,
+  <div class="fg">${area('سبب الإلغاء','reason',redo&&s.rvNote?'تصحيح: '+s.rvNote:pendReq(s)?s.cancelReq.reason:'')}</div>${formActions(redo?'ألغي وافتح إذن جديد':'ألغي الإذن')}</form>`,
   async fd=>{const reason=String(fd.get('reason')||'').trim();if(!reason){toast('اكتب سبب الإلغاء','bad');return false}
     const cur=byId('issues',id);if(!cur||!activeDoc(cur))return;
     for(const l of cur.lines||[]){const q=Math.round(Math.max(0,l.qty-(l.returned||0))*1000)/1000;if(q>0)await addMovement(l.itemId,q,'cancel',cur.no,'إلغاء: '+reason,null,{key:cur.no+'-CX-'+l.itemId+'-'+(cur.lines.indexOf(l)),date:today()})}
-    await patch('issues',id,{status:'cancelled',cancelReason:reason,cancelledBy:me.id||'',cancelledAt:Date.now(),cancelRedo:!!redo,rvLog:[...(cur.rvLog||[]),{from:rvOf(cur),to:'cancelled',by:me.id||'',at:Date.now(),note:reason,redo:!!redo}]},'إلغاء الإذن: '+reason);toast(`اتلغى الإذن ${cur.no} والكمية رجعت المخزون`);
+    await patch('issues',id,{status:'cancelled',cancelReason:reason,cancelledBy:me.id||'',cancelledAt:Date.now(),cancelRedo:!!redo,rvLog:[...(cur.rvLog||[]),{from:rvOf(cur),to:'cancelled',by:me.id||'',at:Date.now(),note:reason,redo:!!redo}]},'إلغاء الإذن: '+reason);await reqDone('issues',cur,reason);toast(`اتلغى الإذن ${cur.no} والكمية رجعت المخزون`);
     if(redo){const pre={replaces:cur.id,dept:cur.dept,wo:cur.wo,by:cur.by,notes:cur.notes,date:cur.date,lines:(cur.lines||[]).map(l=>({itemId:l.itemId,qty:Math.max(0,l.qty-(l.returned||0))}))};
       setTimeout(()=>issueForm(null,isBranchIssue(cur)?'branch':undefined,pre),60)}
   });
@@ -1552,12 +1552,12 @@ function cancelGrnForm(id){
   const g=byId('grns',id);if(!g||!activeDoc(g))return;const ins=S.inspections.filter(x=>x.grn===g.no);
   if(isPosted(g)||ins.some(x=>x.status==='done'))return cancelGrnDone(id);
   openDrawer(`إلغاء إذن استلام ${g.no}`,`<form class="main"><div class="note"><span>الإذن مش هيتمسح: هيفضل ظاهر وعليه «ملغي». ${ins.length} لوط منتظر فحص هيتلغي${g.poId?'، والكمية هترجع «متبقي» على أمر الشراء':''}. مفيش حاجة كانت دخلت المخزون.</span></div>
-  <div class="fg">${area('سبب الإلغاء','reason','',{req:true})}</div>${formActions('ألغي الإذن')}</form>`,
+  <div class="fg">${area('سبب الإلغاء','reason',pendReq(g)?g.cancelReq.reason:'',{req:true})}</div>${formActions('ألغي الإذن')}</form>`,
   async fd=>{const reason=String(fd.get('reason')||'').trim();if(!reason){toast('اكتب سبب الإلغاء','bad');return false}
     const cur=byId('grns',id);if(!cur||!activeDoc(cur))return;
     for(const x of S.inspections.filter(x=>x.grn===cur.no&&x.status==='pending'))await patch('inspections',x.id,{status:'cancelled'},'إلغاء إذن الاستلام '+cur.no);
     if(cur.poId){const p=byId('pos',cur.poId);if(p){const pl=clone(p.lines||[]);(p.receipts||[]).filter(r=>r.grn===cur.no).forEach(r=>{const ln=pl.find(x=>x.itemId===r.itemId);if(ln)ln.received=Math.max(0,(ln.received||0)-r.qty)});await patch('pos',p.id,{lines:pl,receipts:(p.receipts||[]).filter(r=>r.grn!==cur.no)},'إلغاء إذن الاستلام '+cur.no)}}
-    await patch('grns',id,{status:'cancelled',cancelReason:reason,cancelledBy:me.id||'',cancelledAt:Date.now(),rvLog:[...(cur.rvLog||[]),{from:rvOf(cur),to:'cancelled',by:me.id||'',at:Date.now(),note:reason}]},'إلغاء الإذن: '+reason);toast(`اتلغى إذن الاستلام ${cur.no}`);
+    await patch('grns',id,{status:'cancelled',cancelReason:reason,cancelledBy:me.id||'',cancelledAt:Date.now(),rvLog:[...(cur.rvLog||[]),{from:rvOf(cur),to:'cancelled',by:me.id||'',at:Date.now(),note:reason}]},'إلغاء الإذن: '+reason);await reqDone('grns',cur,reason);toast(`اتلغى إذن الاستلام ${cur.no}`);
   });
 }
 /* inspected or posted receipt: stock, average cost, supplier bill and purchase order are all undone by one server function
@@ -1573,10 +1573,10 @@ async function cancelGrnDone(id){
   if(!r.ok){openDrawer(`إلغاء إذن استلام ${g.no}`,`<div class="note warn"><span><b>الإذن ده مينفعش يتلغي دلوقتي:</b><br>${(r.blocks||[]).map(esc).join('<br>')}</span></div>${table}<div class="actions"><span></span><button class="btn" data-a="openGrn" data-id="${esc(id)}">رجوع للإذن</button></div>`);return}
   openDrawer(`إلغاء إذن استلام ${g.no}`,`<form class="main"><div class="note warn"><span><b>الإذن ده ${isPosted(g)?'اترحّل':'اتفحص ودخل المخزون'}.</b> لو اتلغى: الكميات اللي تحت هتخرج من المخزون${r.bill?`، وفاتورة المورد ${code(r.bill.no)} بقيمة <b>${money(r.bill.amount)}</b> هتتشال من حسابه`:''}${r.po?`، والكمية هترجع «متبقي» على أمر الشراء ${code(r.po)}`:''}. الإذن هيفضل ظاهر وعليه «ملغي»، <b>والإلغاء مينفعش يترجع فيه</b>.</span></div>
   ${table}${kept.length?`<div class="note"><span>اتصرف من ${kept.map(x=>esc(x.name)).join('، ')} بعد الاستلام، فمتوسط التكلفة هيفضل زي ما هو. راجعه لو سعر الإذن كان غلط.</span></div>`:''}
-  <div class="fg">${area('سبب الإلغاء','reason','',{req:true})}</div>${formActions('ألغي الإذن نهائيًا')}</form>`,
+  <div class="fg">${area('سبب الإلغاء','reason',pendReq(g)?g.cancelReq.reason:'',{req:true})}</div>${formActions('ألغي الإذن نهائيًا')}</form>`,
   async fd=>{const reason=String(fd.get('reason')||'').trim();if(!reason){toast('اكتب سبب الإلغاء','bad');return false}
     try{await db.rpc('emdad_cancel_grn',{p_grn:id,p_reason:reason,p_dry:false})}catch(e){toast('الإلغاء ماتمّش، ومفيش حاجة اتغيّرت: '+((e&&e.message)||e),'bad');return false}
-    toast(`اتلغى إذن الاستلام ${g.no}`);
+    await reqDone('grns',g,reason);toast(`اتلغى إذن الاستلام ${g.no}`);
   });
 }
 // posted = locked: no cancel (issues). A voucher the reviewer sent back can be cancelled and re-entered by data entry itself.
@@ -1645,6 +1645,41 @@ const rvValue=(col,x)=>col==='rreturns'?(+x.value||0):sum(x.lines||[],l=>l.qty*(
 // separation of duties (2026-12-07): nobody reviews a voucher they entered or last corrected themselves; skipping review
 // straight to posting your own voucher is the owner's call only
 const ownWork=x=>!!(me&&me.id&&x&&(x.createdBy===me.id||x.editedBy===me.id));
+/* ---------- cancel requests: data entry can't cancel a voucher, so they ask with a reason and a manager decides ----------
+   The open request sits on the voucher (cancelReq); answered or withdrawn ones move to cancelReqLog. While one is open the
+   voucher can't be posted, because a posted issue can never be cancelled. */
+const pendReq=x=>activeDoc(x)&&x&&x.cancelReq?x.cancelReq:null;
+const canAskCancel=(col,x)=>['issues','grns'].includes(col)&&activeDoc(x)&&!pendReq(x)&&!(col==='issues'&&isPosted(x))&&!canPost()&&canEditMod(viewOfCol(col));
+const CANCEL_ACT={issues:'cancelIssue',grns:'cancelGrn'};
+function reqBar(col,x){
+  const r=pendReq(x);if(!r)return'';
+  const b=canPost()?`<button class="btn sm danger" data-a="${CANCEL_ACT[col]}" data-id="${x.id}">وافق وألغي</button><button class="btn sm" data-a="cancelReqNo" data-col="${col}" data-id="${x.id}">ارفض الطلب</button>`
+    :r.by===me.id?`<button class="btn sm" data-a="cancelReqBack" data-col="${col}" data-id="${x.id}">اسحب الطلب</button>`:'';
+  return`<div class="note warn" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span><b>طلب إلغاء منتظر المدير</b> · ${whoH(r.by)} ${fmtTs(r.at)}<br>${esc(r.reason)}</span><span class="tags">${b}</span></div>`;
+}
+function cancelReqForm(col,id){
+  const x=byId(col,id);if(!canAskCancel(col,x)){toast('الإذن ده مينفعش تطلب إلغاؤه','bad');return}
+  openDrawer(`طلب إلغاء ${x.no}`,`<form class="main"><div class="note"><span>الطلب هيوصل المدير يوافق أو يرفض. لحد ما يرد، الإذن شغال زي ما هو ومفيش حاجة بتتغيّر في المخزون.</span></div><div class="fg">${area('ليه عايز تلغيه؟','reason','',{req:true})}</div>${formActions('ابعت الطلب')}</form>`,
+  async fd=>{const reason=String(fd.get('reason')||'').trim();if(!reason){toast('اكتب سبب الإلغاء','bad');return false}
+    const cur=byId(col,id);if(!canAskCancel(col,cur)){toast('الإذن اتغيّر، افتحه تاني','bad');return false}
+    await patch(col,id,{cancelReq:{by:me.id||'',at:Date.now(),reason}},'طلب إلغاء: '+reason);
+    if(!TEAM.length)await loadTeam();
+    for(const t of TEAM.filter(t=>['admin','manager'].includes(t.role)))await rvNotify(col,id,t.id,'cancelReq',reason);
+    toast('الطلب اتبعت للمدير')});
+}
+// ok: 'no' (manager refused, with a note) or 'back' (the requester withdrew it)
+async function closeReq(col,id,how,note){
+  const x=byId(col,id),r=pendReq(x);if(!r){toast('مفيش طلب مفتوح على الإذن ده','bad');return false}
+  if(how==='no'?!canPost():r.by!==me.id)return false;
+  await patch(col,id,{cancelReq:null,cancelReqLog:[...(x.cancelReqLog||[]),Object.assign({},r,{end:how,endBy:me.id||'',endAt:Date.now()},note?{note}:{})]},how==='no'?'رفض طلب الإلغاء: '+note:'سحب طلب الإلغاء');
+  if(how==='no')await rvNotify(col,id,r.by,'cancelNo',note);return true;
+}
+function cancelReqNoForm(col,id){
+  const x=byId(col,id),r=pendReq(x);if(!r||!canPost())return;
+  openDrawer(`رفض طلب إلغاء ${x.no}`,`<form class="main"><div class="note"><span><b>الطلب:</b> ${esc(r.reason)} · ${whoH(r.by)}</span></div><div class="fg">${area('سبب الرفض','note','',{req:true})}</div>${formActions('ارفض الطلب')}</form>`,
+  async fd=>{const n=String(fd.get('note')||'').trim();if(!n){toast('اكتب سبب الرفض عشان الموظف يعرف','bad');return false}if(!await closeReq(col,id,'no',n))return false;toast('الطلب اترفض')});
+}
+const reqDone=(col,cur,reason)=>cur&&cur.cancelReq?rvNotify(col,cur.id,cur.cancelReq.by,'cancelOk',reason):null;
 function rvBar(col,x){
   if(!x||x.status==='cancelled')return'';const st=rvOf(x),[l,t]=RV[st];
   const self=x.reviewedBy&&x.reviewedBy===x.createdBy;
@@ -1656,7 +1691,8 @@ function rvBar(col,x){
   if((st==='entered'&&canReview())||(st==='reviewed'&&canPost()))b.push(`<button class="btn sm danger" data-a="rvBack" data-col="${col}" data-id="${x.id}">رجّعه للتصحيح</button>`);
   if(st==='returned'&&canFixDoc(col,x)&&x.status!=='void')b.push(`<button class="btn sm pri" data-a="${EDIT_ACT[col]}" data-col="${col}" data-id="${x.id}">عدّل الإذن ✎</button>`);
   if(st==='returned'&&(canEditMod(viewOfCol(col))||canReview()))b.push(`<button class="btn sm" data-a="rvSet" data-col="${col}" data-id="${x.id}" data-to="entered">مفيش تعديل، ابعته للمراجعة</button>`);
-  return`<div class="note${st==='returned'?' warn':''}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span>${chip(l,t)}${who}${st==='returned'&&x.rvNote?`<br><b>ملاحظة المراجع:</b> ${esc(x.rvNote)} · ${whoH(x.returnedBy)}`:''}${st==='posted'?`<br><small>${col==='grns'?'الإذن ده اتقفل: مينفعش يتعدّل، والإلغاء للمدير بس.':'الإذن ده اتقفل: مينفعش يتعدّل ولا يتلغي.'}</small>`:''}</span><span class="tags">${b.join('')}</span></div>`;
+  if(canAskCancel(col,x))b.push(`<button class="btn sm" data-a="cancelReq" data-col="${col}" data-id="${x.id}">اطلب إلغاء</button>`);
+  return reqBar(col,x)+`<div class="note${st==='returned'?' warn':''}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span>${chip(l,t)}${who}${st==='returned'&&x.rvNote?`<br><b>ملاحظة المراجع:</b> ${esc(x.rvNote)} · ${whoH(x.returnedBy)}`:''}${st==='posted'?`<br><small>${col==='grns'?'الإذن ده اتقفل: مينفعش يتعدّل، والإلغاء للمدير بس.':'الإذن ده اتقفل: مينفعش يتعدّل ولا يتلغي.'}</small>`:''}</span><span class="tags">${b.join('')}</span></div>`;
 }
 /* ---------- editing a voucher that came back for correction ----------
    Same voucher, same number: the fields are rewritten and stock moves by the DIFFERENCE only (one movement per
@@ -1819,6 +1855,7 @@ const viewOfCol=col=>({issues:'issue',grns:'grn',rreturns:'rret',ireturns:'iret'
 async function rvSet(col,id,to,note){
   const x=byId(col,id);if(!x||x.status==='cancelled')return;const from=rvOf(x);if(from==='posted'){toast('الإذن ده اترحّل خلاص','bad');return}
   if(to==='posted'&&!canPost())return;if(to==='reviewed'&&!canReview())return;
+  if(to==='posted'&&pendReq(x)){toast(`${x.no}: عليه طلب إلغاء. وافق عليه أو ارفضه الأول`,'bad');return false}
   if(to==='returned'&&!(from==='reviewed'?canPost():canReview()))return;
   if(to==='entered'&&!(canEditMod(viewOfCol(col))||canReview()))return;
   if(to==='reviewed'&&ownWork(x)){toast(`${x.no}: ${x.createdBy===me.id?'انت اللي دخّلت':'انت اللي صلّحت'} الإذن ده، لازم مراجع تاني يراجعه`,'bad');return false}
@@ -1906,12 +1943,12 @@ function renderAppr(){
   const tab=ui.apprTab||(canPost()?'reviewed':'entered'),all=rvDocs(),hb=hideBalance();
   if(tab==='stats'&&canPost()){const mth=ui.apprMonth||today().slice(0,7);const months=[...new Set([today().slice(0,7),mth,...RV_COLS.flatMap(c=>S[c].map(x=>ym(x.date)))])].filter(m=>/^\d{4}-\d{2}$/.test(m)).sort().reverse().slice(0,12);
     return head('مراجعة واعتماد الأذون','تقرير الأخطاء: كل إدخال رجع للتصحيح أو اتلغى، ومين مسكه، واتصلّح إزاي.',`<select class="search" style="width:auto" data-k="apprMonth" aria-label="الشهر">${months.map(m=>`<option value="${m}"${m===mth?' selected':''}>${m}</option>`).join('')}</select>`)+
-    `<div>${seg('apprTab',[['entered',`للمراجعة (${all.filter(d=>rvOf(d.x)==='entered').length})`],['returned',`راجعة للتصحيح (${all.filter(d=>rvOf(d.x)==='returned').length})`],['reviewed',`للاعتماد (${all.filter(d=>rvOf(d.x)==='reviewed').length})`],['posted','اترحّلت'],['stats','تقرير الأخطاء']])}</div>`+renderApprStats(mth)}
-  const cnt=k=>all.filter(d=>rvOf(d.x)===k).length;
+    `<div>${seg('apprTab',[['entered',`للمراجعة (${all.filter(d=>rvOf(d.x)==='entered').length})`],['returned',`راجعة للتصحيح (${all.filter(d=>rvOf(d.x)==='returned').length})`],['reviewed',`للاعتماد (${all.filter(d=>rvOf(d.x)==='reviewed').length})`],['posted','اترحّلت'],['cancel',`طلبات إلغاء (${all.filter(d=>pendReq(d.x)).length})`],['stats','تقرير الأخطاء']])}</div>`+renderApprStats(mth)}
+  const inK=k=>d=>k==='cancel'?!!pendReq(d.x):rvOf(d.x)===k,cnt=k=>all.filter(inK(k)).length;
   // type filter: issues vastly outnumber receipts, so without it the receipts sink under pages of issues
   ui.apprTab=tab;ui.apprType=ui.apprType||'all';
   const ty=ui.apprType,TYG={issues:['issues'],grns:['grns'],returns:['rreturns','ireturns']};
-  const inTab=all.filter(d=>rvOf(d.x)===tab),tyCnt=k=>k==='all'?inTab.length:inTab.filter(d=>TYG[k].includes(d.col)).length;
+  const inTab=all.filter(inK(tab)),tyCnt=k=>k==='all'?inTab.length:inTab.filter(d=>TYG[k].includes(d.col)).length;
   let list=ty==='all'?inTab:inTab.filter(d=>TYG[ty].includes(d.col));
   const mth=ui.apprMonth||today().slice(0,7);
   if(tab==='posted')list=list.filter(d=>ym(d.x.date)===mth);
@@ -1921,16 +1958,16 @@ function renderAppr(){
   // blind-stock role setting - only hidden once it's posted. Issues/returns keep the old role-based rule.
   const hideV=hb||tab==='posted';
   const rowHide=({col,x})=>col==='grns'?isPosted(x):hideV;
-  const row=d=>{const{col,x}=d,self=x.reviewedBy&&x.reviewedBy===x.createdBy,hv=rowHide(d);return`<tr class="click" data-a="${RV_OPEN[col]}" data-id="${x.id}"><td>${chip(RV_T[col],'mute')}${x.status==='void'?' '+chip('سند لاغي','bad'):''}</td><td>${code(x.no)}</td><td class="code">${esc(rvPaper(col,x)||'—')}</td><td>${esc(rvParty(col,x))}</td><td>${x.status==='void'?'—':linesSummary(x.lines)}</td><td class="num">${hv?BAL_HIDE:money(rvValue(col,x))}</td><td>${whoH(x.createdBy)}</td><td>${tab==='returned'?`<span class="sub">${esc(x.rvNote||'')}</span>`:x.reviewedBy?whoH(x.reviewedBy)+(self?' '+chip('نفسه','warn'):''):'—'}</td></tr>`};
+  const row=d=>{const{col,x}=d,self=x.reviewedBy&&x.reviewedBy===x.createdBy,hv=rowHide(d);return`<tr class="click" data-a="${RV_OPEN[col]}" data-id="${x.id}"><td>${chip(RV_T[col],'mute')}${x.status==='void'?' '+chip('سند لاغي','bad'):''}${tab!=='cancel'&&pendReq(x)?' '+chip('طلب إلغاء','bad'):''}</td><td>${code(x.no)}</td><td class="code">${esc(rvPaper(col,x)||'—')}</td><td>${esc(rvParty(col,x))}</td><td>${x.status==='void'?'—':linesSummary(x.lines)}</td><td class="num">${hv?BAL_HIDE:money(rvValue(col,x))}</td><td>${whoH(x.createdBy)}</td><td>${tab==='cancel'?`<span class="sub">${esc(x.cancelReq.reason)} · ${whoH(x.cancelReq.by)}</span>`:tab==='returned'?`<span class="sub">${esc(x.rvNote||'')}</span>`:x.reviewedBy?whoH(x.reviewedBy)+(self?' '+chip('نفسه','warn'):''):'—'}</td></tr>`};
   const bulk=(date,arr)=>{const k=arr.map(d=>d.col+':'+d.x.id).join(',');
     if(tab==='entered'&&canReview())return`<button class="btn sm pri" data-a="rvBulk" data-to="reviewed" data-k="${esc(k)}">اتراجع الكل (${arr.length})</button>${canPost()?`<button class="btn sm" data-a="rvBulk" data-to="posted" data-k="${esc(k)}">اعتمد الكل من غير مراجعة</button>`:''}`;
     if(tab==='reviewed'&&canPost())return`<button class="btn sm pri" data-a="rvBulk" data-to="posted" data-k="${esc(k)}">اعتمد واترحّل الكل (${arr.length})</button>`;return''};
-  const sec=Object.entries(groups).map(([date,arr])=>{const vis=arr.filter(d=>!rowHide(d));return`<section class="panel"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px"><h3 class="sec" style="margin:0">${date} <small class="sub">${arr.length} إذن${vis.length?' · '+money(sum(vis,d=>rvValue(d.col,d.x))):''}</small></h3><span class="tags">${bulk(date,arr)}</span></div>${tbl(['النوع','رقم الإذن','رقم السند','الجهة / المورد','الأصناف',['القيمة','num'],'دخّله',tab==='returned'?'الملاحظة':'راجعه'],arr.map(row),'')}</section>`}).join('');
+  const sec=Object.entries(groups).map(([date,arr])=>{const vis=arr.filter(d=>!rowHide(d));return`<section class="panel"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px"><h3 class="sec" style="margin:0">${date} <small class="sub">${arr.length} إذن${vis.length?' · '+money(sum(vis,d=>rvValue(d.col,d.x))):''}</small></h3><span class="tags">${bulk(date,arr)}</span></div>${tbl(['النوع','رقم الإذن','رقم السند','الجهة / المورد','الأصناف',['القيمة','num'],'دخّله',tab==='cancel'?'سبب الإلغاء':tab==='returned'?'الملاحظة':'راجعه'],arr.map(row),'')}</section>`}).join('');
   const months=[...new Set([today().slice(0,7),mth,...all.filter(d=>isPosted(d.x)).map(d=>ym(d.x.date))])].sort().reverse().slice(0,12);
   const tools=tab==='posted'?`<select class="search" style="width:auto" data-k="apprMonth" aria-label="الشهر">${months.map(m=>`<option value="${m}"${m===mth?' selected':''}>${m}</option>`).join('')}</select>${canPost()?`<button class="btn w" data-a="rvExport" data-m="${mth}">ملف الحسابات (Excel)</button>`:''}`:'';
   const close=canPost()?`<section class="panel"><div class="pbody" style="padding:12px 16px;display:flex;gap:10px;align-items:end;flex-wrap:wrap"><div><b>قفل الفترة</b><p class="sub" style="margin:4px 0 0">${closedThrough()?`مقفولة لحد <b class="code">${closedThrough()}</b>. محدش يقدر يسجّل إذن بتاريخ قبله.`:'مفيش فترة مقفولة لسه.'}</p></div><label class="f"><span>اقفل لحد تاريخ</span><input type="date" id="closeDate" value="${esc(closedThrough()||'')}"></label><button class="btn" data-a="rvClose">اقفل</button></div></section>`:'';
   return head('مراجعة واعتماد الأذون','الإذن بيتسجّل ويحرّك المخزون على طول، وبعدين المراجع يقارنه بالسند الورقي، والمدير يعتمده فيترحّل ويتقفل.',tools)+
-  `<div>${seg('apprTab',[['entered',`للمراجعة (${cnt('entered')})`],['returned',`راجعة للتصحيح (${cnt('returned')})`],['reviewed',`للاعتماد (${cnt('reviewed')})`],['posted','اترحّلت'],...(canPost()?[['stats','تقرير الأخطاء']]:[])])}</div>
+  `<div>${seg('apprTab',[['entered',`للمراجعة (${cnt('entered')})`],['returned',`راجعة للتصحيح (${cnt('returned')})`],['reviewed',`للاعتماد (${cnt('reviewed')})`],['posted','اترحّلت'],['cancel',`طلبات إلغاء (${cnt('cancel')})`],...(canPost()?[['stats','تقرير الأخطاء']]:[])])}</div>
   <div style="margin-top:6px">${seg('apprType',[['all',`الكل (${tyCnt('all')})`],['grns',`الاستلام (${tyCnt('grns')})`],['issues',`الصرف (${tyCnt('issues')})`],['returns',`المرتجعات (${tyCnt('returns')})`]])}</div>`+
   (sec||`<section class="panel"><div class="empty"><b>${tab==='posted'?'مفيش أذون اترحّلت في الشهر ده':'مفيش حاجة هنا دلوقتي'}</b></div></section>`)+(tab==='posted'||tab==='reviewed'?close:'');
 }
@@ -3916,6 +3953,7 @@ const ACT={
   receive:d=>grnForm(d.id),inspect:d=>inspectForm(d.id),
   grnNew:()=>grnForm(),openGrn:d=>openGrn(d.id),
   voidIssue:d=>voidForm('issues',d.book?{book:d.book,from:d.from,to:d.to}:null),voidGrn:d=>voidForm('grns',d.from?{from:d.from,to:d.to}:null),
+  cancelReq:d=>cancelReqForm(d.col,d.id),cancelReqNo:d=>cancelReqNoForm(d.col,d.id),cancelReqBack:d=>run(async()=>{if(await closeReq(d.col,d.id,'back')){toast('الطلب اتسحب');ACT[RV_OPEN[d.col]]({id:d.id})}}),
   cancelIssue:d=>cancelIssueForm(d.id),cancelGrn:d=>cancelGrnForm(d.id),issueRedo:d=>cancelIssueForm(d.id,true),
   rvSet:(d,b)=>run(async()=>{b.disabled=true;if(await rvSet(d.col,d.id,d.to)!==true){b.disabled=false;return}toast(RV[d.to][0]);if(b.closest('#dBody'))ACT[RV_OPEN[d.col]]({id:d.id})}),
   rvBack:d=>rvBackForm(d.col,d.id),
@@ -3923,7 +3961,7 @@ const ACT={
   // GRN edit: × marks an existing line for removal (applied on save); pressing it again brings the line back
   grnRmLine:(d,b)=>{const row=b.closest('[data-gl]');if(!row)return;const h=row.querySelector('[name^=rm_]'),on=!h.value;h.value=on?'1':'';
     row.style.opacity=on?'.5':'';row.querySelectorAll('input[type=text]').forEach(x=>x.disabled=on||x.dataset.lock==='1');row.querySelector('.gl-rm').hidden=!on;b.textContent=on?'↺':'×';b.title=on?'رجّع الصنف':'شيل الصنف من الإذن'},issueEdit:d=>openIssueEdit(d.id),grnEdit:d=>grnEditForm(d.id),docEdit:d=>docHeaderEditForm(d.col,d.id),
-  rvBulk:(d,b)=>arm(b,()=>run(async()=>{b.disabled=true;const ks=String(d.k||'').split(',').filter(Boolean);let n=0,own=0;for(const k of ks){const[col,id]=k.split(':');const x=byId(col,id);if(!x||isPosted(x))continue;if(d.to==='reviewed'&&rvOf(x)!=='entered')continue;if(ownWork(x)&&(d.to==='reviewed'||!me.owner)){own++;continue}if(await rvSet(col,id,d.to)===true)n++}toast(`${RV[d.to][0]}: ${n} إذن${own?` · ${own} إذن انت اللي دخّلتهم أو صلّحتهم اتسابوا لمراجع تاني`:''}`,own&&!n?'bad':undefined)})),
+  rvBulk:(d,b)=>arm(b,()=>run(async()=>{b.disabled=true;const ks=String(d.k||'').split(',').filter(Boolean);let n=0,own=0,held=0;for(const k of ks){const[col,id]=k.split(':');const x=byId(col,id);if(!x||isPosted(x))continue;if(d.to==='posted'&&pendReq(x)){held++;continue}if(d.to==='reviewed'&&rvOf(x)!=='entered')continue;if(ownWork(x)&&(d.to==='reviewed'||!me.owner)){own++;continue}if(await rvSet(col,id,d.to)===true)n++}toast(`${RV[d.to][0]}: ${n} إذن${own?` · ${own} إذن انت اللي دخّلتهم أو صلّحتهم اتسابوا لمراجع تاني`:''}${held?` · ${held} إذن عليهم طلب إلغاء اتسابوا`:''}`,(own||held)&&!n?'bad':undefined)})),
   rvExport:(d,b)=>run(async()=>{b.disabled=true;try{await rvExport(d.m)}finally{b.disabled=false}}),
   rvClose:(d,b)=>arm(b,()=>run(async()=>{const v=($('#closeDate')||{}).value;if(!v){toast('اختار التاريخ','bad');return}
     const open=rvDocs().filter(x=>!isPosted(x.x)&&String(x.x.date||'')<=v);if(open.length){toast(`فيه ${open.length} إذن بتاريخ لحد ${v} لسه ما اترحّلش. اعتمدهم الأول`,'bad');return}
