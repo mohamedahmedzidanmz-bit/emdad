@@ -1742,7 +1742,21 @@ function poWith(p,g,lines){ // drop then add, so saving again after a dropped co
   Object.entries(aggregate(lines)).forEach(([iid,q])=>{const l=o.lines.find(x=>x.itemId===iid);if(!l||!(q>0))return;l.received=Math.round(((+l.received||0)+q)*1000)/1000;o.receipts.push({grn:g.no,date:g.date,itemId:iid,qty:q,lot:g.lot||''})});
   return o;
 }
-function grnEditForm(id){  const g=byId('grns',id);if(!canFixDoc('grns',g)||g.status==='void'){toast('الإذن ده مينفعش يتعدّل','bad');return}
+// supplier of an inspected receipt: the inspections and the supplier bill move with it (supabase/grn-supplier.sql), or nothing does
+async function moveGrnSupplier(g,sid){
+  const bid='BILL-'+g.no,b=byId('bills',bid),ins=S.inspections.filter(x=>x.grn===g.no),due=s=>addDays(b.date,termsDays((byId('suppliers',s)||{}).terms));
+  if(b&&+b.paid)throw new Error('فاتورة الإذن مدفوع منها. السداد لازم يتلغي الأول قبل تغيير المورد');
+  const nd=b&&b.date&&b.dueDate===due(g.supplierId)?due(sid):null; // a due date somebody set by hand stays
+  if(mode==='live'&&db&&db.rpc){await db.rpc('emdad_grn_set_supplier',{p_grn:g.id,p_supplier:sid,p_due:nd});
+    // the rest of this save works on the local copies, so they must not carry the old supplier back
+    ins.forEach(x=>localSet('inspections',x.id,Object.assign({},strip(x),{supplierId:sid})));
+    if(b)localSet('bills',bid,Object.assign({},strip(b),{supplierId:sid},nd?{dueDate:nd}:{}));
+    localSet('grns',g.id,Object.assign({},strip(g),{supplierId:sid}));return}
+  for(const x of ins)await patch('inspections',x.id,{supplierId:sid});
+  if(b)await patch('bills',bid,Object.assign({supplierId:sid},nd?{dueDate:nd}:{}),`المورد اتغيّر مع إذن الاستلام: ${supName(b.supplierId)} ← ${supName(sid)}`);
+}
+function grnEditForm(id){
+  const g=byId('grns',id);if(!canFixDoc('grns',g)||g.status==='void'){toast('الإذن ده مينفعش يتعدّل','bad');return}
   const ins=S.inspections.filter(x=>x.grn===g.no),qcDone=ins.some(x=>x.status==='done');
   const L=g.lines||[],bill=byId('bills','BILL-'+g.no),adj=Object.assign({},g.billAdj||{},bill?{billDiscPct:bill.billDiscPct,billDiscAmt:bill.billDiscAmt,deliveryFee:bill.deliveryFee,loadingFee:bill.loadingFee,taxPct:bill.taxPct}:{});
   // after QC the stock is in and a supplier bill exists: price/discount can still be corrected (item cost and the bill
@@ -1755,7 +1769,7 @@ function grnEditForm(id){  const g=byId('grns',id);if(!canFixDoc('grns',g)||g.st
   const n0=v=>v==null||v===''?'':v;
   openDrawer(`تعديل ${g.no}`,`<form class="main">${g.rvNote?`<div class="note warn"><span><b>ملاحظة المراجع:</b> ${esc(g.rvNote)}</span></div>`:''}
   ${qcDone?`<div class="note"><span>الإذن ده اتفحص ودخل المخزون. ${priceOk?'<b>الكمية والسعر والخصومات تقدر تعدّلهم</b>: المخزون بيتحرك بفرق الكمية، وتكلفة الصنف وفاتورة المورد بيتظبطوا بالفرق.':qpOk?'<b>الكمية والسعر تقدر تعدّلهم</b> عشان يطابقوا فاتورة المورد: المخزون بيتحرك بفرق الكمية، وتكلفة الصنف وفاتورة المورد بيتظبطوا بالفرق. الخصومات والمصاريف للمدير أو الحسابات.':'الفاتورة عليها دفعات، فتعديل الكمية والسعر والخصم للمدير أو الحسابات.'}</span></div>`:''}
-  <div class="fg">${g.poId?'':sel('المورد','supplierId',S.suppliers.map(s=>[s.id,s.name]),g.supplierId,{full:true})}
+  <div class="fg">${g.poId?'':sel('المورد','supplierId',S.suppliers.map(s=>[s.id,s.name]),g.supplierId,{full:true})+(bill?`<p class="f full" style="margin-top:-6px"><small>${+bill.paid?'فاتورة الإذن مدفوع منها، فالمورد مينفعش يتغيّر قبل ما السداد يتلغي.':'لو غيّرت المورد، فاتورة الإذن هتتنقل على حساب المورد الجديد.'}</small></p>`:'')}
     ${canLinkPo()?`<div class="f full">${sel('أمر الشراء','poId',[],'')}<div id="poHint"></div></div>`:''}
     ${fld('تاريخ الاستلام','date',{type:'date',value:g.date,req:true})}
     ${fld('رقم إذن تسليم المورد','dn',{value:g.dn||'',attrs:'dir="ltr"'})}
@@ -1811,6 +1825,7 @@ function grnEditForm(id){  const g=byId('grns',id);if(!canFixDoc('grns',g)||g.st
       if(np.supplierId!==sid){toast(`أمر الشراء ${np.no} على مورد تاني (${supName(np.supplierId)})`,'bad');return false}
       const keep=lines.filter(l=>!l._rm).concat(readLines(fd));
       if(!keep.some(l=>(np.lines||[]).some(p=>p.itemId===l.itemId))){toast(`مفيش ولا صنف من الإذن موجود في أمر الشراء ${np.no}`,'bad');return false}}
+    if(locked&&d.supplierId&&d.supplierId!==cur.supplierId){try{await moveGrnSupplier(cur,d.supplierId)}catch(e){toast('التعديل ماتحفظش: '+((e&&e.message)||e),'bad');return false}}
     const pairs=lines.map((l,i)=>({l,o:before[i],x:insOf(i)}));
     if(!locked){
       for(const {l,x} of pairs)if(x&&x.status==='pending'){if(l._rm)await patch('inspections',x.id,{status:'cancelled'},'اتشال من إذن الاستلام '+cur.no);else await patch('inspections',x.id,Object.assign({qty:l.qty,price:l.price,lot:d.lot,date:d.date,supplierId:d.supplierId||cur.supplierId},{discPct:+l.discPct||0}),'تعديل إذن الاستلام '+cur.no)}
@@ -1868,6 +1883,7 @@ function grnEditForm(id){  const g=byId('grns',id);if(!canFixDoc('grns',g)||g.st
     const prevG=Object.assign({},cur);
     await patch('grns',id,d,[rmIdx.length?`اتشال ${rmIdx.length} صنف`:'',added.length?`اتضاف ${added.length} صنف (راح للفحص)`:'',poChg?(newPo?`أمر الشراء بقى ${d.poNo}`:`اتفك من أمر الشراء ${cur.poNo||''}`):''].filter(Boolean).join(' · ')||'اتعدّل بعد ملاحظة المراجع ورجع للمراجعة');await rvFixedNotify('grns',prevG);toast(`اتعدّل ${cur.no} ورجع للمراجعة`);
   },body=>{const w=body.querySelector('#lines'),f=body.querySelector('form.main');if(w)w.dataset.optional='1';wireWhFilter(body,f.whId);grnLiveTotals(body,f);
+    const paidB=byId('bills','BILL-'+g.no);if(f.supplierId&&paidB&&+paidB.paid)f.supplierId.disabled=true;
     if(!f.poId)return;const hint=body.querySelector('#poHint'),sid=()=>f.supplierId?f.supplierId.value:g.supplierId;
     const fill=v=>{const L=poChoices(sid(),g.poId);f.poId.innerHTML=[['',L.length?'بدون أمر شراء (استلام مباشر)':'مفيش أوامر شراء مبعوتة للمورد ده']].concat(L.map(p=>[p.id,`${p.no} · ${p.date||''} · ${(p.lines||[]).length?itemName(p.lines[0].itemId):''}${(p.lines||[]).length>1?` + ${p.lines.length-1} صنف`:''}`])).map(([k,t])=>`<option value="${esc(k)}">${esc(t)}</option>`).join('');f.poId.value=L.some(p=>p.id===v)?v:''};
     const show=()=>{const p=f.poId.value&&byId('pos',f.poId.value);if(!p){hint.innerHTML=g.poId?'<p class="hint">الكمية هترجع «متبقي» على الأمر القديم.</p>':'';return}
