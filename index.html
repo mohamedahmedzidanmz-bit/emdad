@@ -1472,9 +1472,9 @@ function openGrn(id){
   // price/value visible during review (whoever's checking it against the paper invoice needs to see it, regardless of
   // the blind-stock role setting) - hidden only once it's posted, for everyone
   const hb=isPosted(g);
-  const rows=(g.lines||[]).map(l=>{const x=ins.find(i=>i.itemId===l.itemId);let st=chip('—','mute');if(x)st=x.status==='pending'?chip('منتظر فحص','warn'):x.status==='cancelled'?chip('اتلغى قبل الفحص','mute'):chip(`مقبول ${num(x.accepted,2)}${x.rejected?` · مرفوض ${num(x.rejected,2)}`:''}`,x.rejected?'bad':'ok');return hb?`<tr><td>${esc(itemName(l.itemId))}</td><td class="num">${num(l.qty,2)} ${esc(itemUnit(l.itemId))}</td><td>${st}</td><td>${x&&x.status==='pending'?`<button class="btn sm pri w" data-a="inspect" data-id="${x.id}">افحص</button>`:''}</td></tr>`:`<tr><td>${esc(itemName(l.itemId))}</td><td class="num">${num(l.qty,2)} ${esc(itemUnit(l.itemId))}</td><td class="num">${price2(l.price)}${+l.discPct?`<span class="sub">خصم ${num(l.discPct,2)}%</span>`:''}</td><td class="num">${money(l.qty*l.price*(1-Math.min(100,+l.discPct||0)/100))}</td><td>${st}</td><td>${x&&x.status==='pending'?`<button class="btn sm pri w" data-a="inspect" data-id="${x.id}">افحص</button>`:''}</td></tr>`});
+  const rows=(g.lines||[]).map(l=>{const x=ins.find(i=>i.itemId===l.itemId);let st=chip('—','mute');if(x)st=x.status==='pending'?chip('منتظر فحص','warn'):x.status==='cancelled'?chip(x.cancelledFrom==='done'?'اتلغى بعد الفحص':'اتلغى قبل الفحص','mute'):chip(`مقبول ${num(x.accepted,2)}${x.rejected?` · مرفوض ${num(x.rejected,2)}`:''}`,x.rejected?'bad':'ok');return hb?`<tr><td>${esc(itemName(l.itemId))}</td><td class="num">${num(l.qty,2)} ${esc(itemUnit(l.itemId))}</td><td>${st}</td><td>${x&&x.status==='pending'?`<button class="btn sm pri w" data-a="inspect" data-id="${x.id}">افحص</button>`:''}</td></tr>`:`<tr><td>${esc(itemName(l.itemId))}</td><td class="num">${num(l.qty,2)} ${esc(itemUnit(l.itemId))}</td><td class="num">${price2(l.price)}${+l.discPct?`<span class="sub">خصم ${num(l.discPct,2)}%</span>`:''}</td><td class="num">${money(l.qty*l.price*(1-Math.min(100,+l.discPct||0)/100))}</td><td>${st}</td><td>${x&&x.status==='pending'?`<button class="btn sm pri w" data-a="inspect" data-id="${x.id}">افحص</button>`:''}</td></tr>`});
   const rejPend=ins.some(x=>(+x.rejected||0)-(+x.returned||0)>0);
-  openDrawer(`إذن استلام ${g.no}`,statusbar([['rec','مستلم'],['qc','تحت الفحص'],['done','مفحوص']],ins.some(x=>x.status==='pending')?'qc':ins.length?'done':'rec',activeDoc(g)&&!isPosted(g)&&canEditMod('approve')&&!ins.some(x=>x.status==='done')?`<button class="btn danger" data-a="cancelGrn" data-id="${g.id}">إلغاء الإذن</button>`:'')+cancelRibbon(g)+rvBar('grns',g)+smartRow([...(g.poId?[sb('purchase','أمر الشراء',esc(g.poNo),'pos',g.poNo,'poFilter:all')]:[]),sb('quality','لوطات منتظرة فحص',ins.filter(x=>x.status==='pending').length,'qa','','qaTab:pending')])+`<div class="kv"><div><small>المورد</small><b>${esc(supName(g.supplierId))}</b></div><div><small>التاريخ</small><b>${g.date}</b></div><div><small>أمر الشراء</small><b>${g.poNo?code(g.poNo):'استلام مباشر'}</b></div><div><small>إذن تسليم المورد</small><b>${esc(g.dn||'—')}</b></div><div><small>رقم فاتورة المورد</small><b>${g.supInv?code(g.supInv):'—'}</b></div>${g.paperNo?`<div><small>رقم السند الداخلي</small><b>${code(g.paperNo)}</b></div>`:''}<div><small>اللوط</small><b>${code(g.lot)}</b></div>${g.expiry?`<div><small>تاريخ انتهاء الصلاحية</small><b>${daysBetween(today(),g.expiry)<0?chip(g.expiry+' (فاتت)','bad'):daysBetween(today(),g.expiry)<=7?chip(g.expiry,'warn'):g.expiry}</b></div>`:''}<div><small>المستلم</small><b>${esc(g.by||'—')}</b></div></div>
+  openDrawer(`إذن استلام ${g.no}`,statusbar([['rec','مستلم'],['qc','تحت الفحص'],['done','مفحوص']],ins.some(x=>x.status==='pending')?'qc':ins.length?'done':'rec',activeDoc(g)&&(isPosted(g)||ins.some(x=>x.status==='done')?canCancelDone():canEditMod('approve'))?`<button class="btn danger" data-a="cancelGrn" data-id="${g.id}">إلغاء الإذن</button>`:'')+cancelRibbon(g)+rvBar('grns',g)+smartRow([...(g.poId?[sb('purchase','أمر الشراء',esc(g.poNo),'pos',g.poNo,'poFilter:all')]:[]),sb('quality','لوطات منتظرة فحص',ins.filter(x=>x.status==='pending').length,'qa','','qaTab:pending')])+`<div class="kv"><div><small>المورد</small><b>${esc(supName(g.supplierId))}</b></div><div><small>التاريخ</small><b>${g.date}</b></div><div><small>أمر الشراء</small><b>${g.poNo?code(g.poNo):'استلام مباشر'}</b></div><div><small>إذن تسليم المورد</small><b>${esc(g.dn||'—')}</b></div><div><small>رقم فاتورة المورد</small><b>${g.supInv?code(g.supInv):'—'}</b></div>${g.paperNo?`<div><small>رقم السند الداخلي</small><b>${code(g.paperNo)}</b></div>`:''}<div><small>اللوط</small><b>${code(g.lot)}</b></div>${g.expiry?`<div><small>تاريخ انتهاء الصلاحية</small><b>${daysBetween(today(),g.expiry)<0?chip(g.expiry+' (فاتت)','bad'):daysBetween(today(),g.expiry)<=7?chip(g.expiry,'warn'):g.expiry}</b></div>`:''}<div><small>المستلم</small><b>${esc(g.by||'—')}</b></div></div>
   <div class="panel">${tbl(hb?['الصنف',['الكمية','num'],'الفحص','']:['الصنف',['الكمية','num'],['سعر الوحدة','num'],['القيمة','num'],'الفحص',''],rows,'—')}</div>
   ${hb?'':(()=>{const ls=g.lines||[],gross=sum(ls,l=>(+l.qty||0)*(+l.price||0)),net=sum(ls,l=>(+l.qty||0)*(+l.price||0)*(1-(+l.discPct||0)/100));const bl=byId('bills','BILL-'+g.no),adj=Object.assign({},g.billAdj||{},bl?{billDiscPct:bl.billDiscPct,billDiscAmt:bl.billDiscAmt,deliveryFee:bl.deliveryFee,loadingFee:bl.loadingFee,taxPct:bl.taxPct}:{});return grnTotHtml(ls,adj)})()}
   ${g.notes?`<div class="note"><span>${esc(g.notes)}</span></div>`:''}
@@ -1547,11 +1547,10 @@ function cancelIssueForm(id,redo){
       setTimeout(()=>issueForm(null,isBranchIssue(cur)?'branch':undefined,pre),60)}
   });
 }
-// a GRN can only be cancelled while nothing from it entered stock (every inspection still pending); after QC it's a supplier return
+// nothing from it entered stock yet (every inspection still pending): cancelled here. Inspected or posted: cancelGrnDone() below
 function cancelGrnForm(id){
   const g=byId('grns',id);if(!g||!activeDoc(g))return;const ins=S.inspections.filter(x=>x.grn===g.no);
-  if(isPosted(g)){toast('الإذن ده اترحّل واتقفل','bad');return}
-  if(ins.some(x=>x.status==='done')){toast('جزء من الإذن ده اتفحص ودخل المخزون. استخدم «مرتجع لمورد» بدل الإلغاء','bad');return}
+  if(isPosted(g)||ins.some(x=>x.status==='done'))return cancelGrnDone(id);
   openDrawer(`إلغاء إذن استلام ${g.no}`,`<form class="main"><div class="note"><span>الإذن مش هيتمسح: هيفضل ظاهر وعليه «ملغي». ${ins.length} لوط منتظر فحص هيتلغي${g.poId?'، والكمية هترجع «متبقي» على أمر الشراء':''}. مفيش حاجة كانت دخلت المخزون.</span></div>
   <div class="fg">${area('سبب الإلغاء','reason','',{req:true})}</div>${formActions('ألغي الإذن')}</form>`,
   async fd=>{const reason=String(fd.get('reason')||'').trim();if(!reason){toast('اكتب سبب الإلغاء','bad');return false}
@@ -1561,7 +1560,26 @@ function cancelGrnForm(id){
     await patch('grns',id,{status:'cancelled',cancelReason:reason,cancelledBy:me.id||'',cancelledAt:Date.now(),rvLog:[...(cur.rvLog||[]),{from:rvOf(cur),to:'cancelled',by:me.id||'',at:Date.now(),note:reason}]},'إلغاء الإذن: '+reason);toast(`اتلغى إذن الاستلام ${cur.no}`);
   });
 }
-// posted = locked: no cancel. A voucher the reviewer sent back can be cancelled and re-entered by data entry itself.
+/* inspected or posted receipt: stock, average cost, supplier bill and purchase order are all undone by one server function
+   (supabase/cancel-grn.sql) in one transaction. A dry run comes first, so the manager sees the effect, or why it's blocked. */
+const canCancelDone=()=>['admin','manager'].includes(myRole());
+async function cancelGrnDone(id){
+  const g=byId('grns',id);if(!g||!activeDoc(g))return;
+  if(!canCancelDone()){toast('إلغاء إذن اتفحص أو اترحّل للمدير بس','bad');return}
+  if(mode!=='live'||!db||!db.rpc){toast('إلغاء إذن اتفحص أو اترحّل متاح على الموقع بس','bad');return}
+  let r;try{r=await db.rpc('emdad_cancel_grn',{p_grn:id,p_reason:'',p_dry:true})}catch(e){toast('معرفتش أراجع الإذن: '+((e&&e.message)||e),'bad');return}
+  const its=r.items||[],kept=its.filter(x=>x.costKept);
+  const table=its.length?`<div class="panel">${tbl(['الصنف',['هيخرج من المخزون','num'],['الرصيد دلوقتي','num'],['بعد الإلغاء','num'],['متوسط التكلفة','num']],its.map(x=>`<tr><td>${esc(x.name||x.itemId)}</td><td class="num">${num(x.qty,2)} ${esc(x.unit)}</td><td class="num">${num(x.onHand,2)}</td><td class="num">${num(x.newOnHand,2)}</td><td class="num">${+x.newCost===+x.cost?money(x.cost):`<span class="sub">${money(x.cost)} ←</span> ${money(x.newCost)}`}</td></tr>`),'—')}</div>`:'';
+  if(!r.ok){openDrawer(`إلغاء إذن استلام ${g.no}`,`<div class="note warn"><span><b>الإذن ده مينفعش يتلغي دلوقتي:</b><br>${(r.blocks||[]).map(esc).join('<br>')}</span></div>${table}<div class="actions"><span></span><button class="btn" data-a="openGrn" data-id="${esc(id)}">رجوع للإذن</button></div>`);return}
+  openDrawer(`إلغاء إذن استلام ${g.no}`,`<form class="main"><div class="note warn"><span><b>الإذن ده ${isPosted(g)?'اترحّل':'اتفحص ودخل المخزون'}.</b> لو اتلغى: الكميات اللي تحت هتخرج من المخزون${r.bill?`، وفاتورة المورد ${code(r.bill.no)} بقيمة <b>${money(r.bill.amount)}</b> هتتشال من حسابه`:''}${r.po?`، والكمية هترجع «متبقي» على أمر الشراء ${code(r.po)}`:''}. الإذن هيفضل ظاهر وعليه «ملغي»، <b>والإلغاء مينفعش يترجع فيه</b>.</span></div>
+  ${table}${kept.length?`<div class="note"><span>اتصرف من ${kept.map(x=>esc(x.name)).join('، ')} بعد الاستلام، فمتوسط التكلفة هيفضل زي ما هو. راجعه لو سعر الإذن كان غلط.</span></div>`:''}
+  <div class="fg">${area('سبب الإلغاء','reason','',{req:true})}</div>${formActions('ألغي الإذن نهائيًا')}</form>`,
+  async fd=>{const reason=String(fd.get('reason')||'').trim();if(!reason){toast('اكتب سبب الإلغاء','bad');return false}
+    try{await db.rpc('emdad_cancel_grn',{p_grn:id,p_reason:reason,p_dry:false})}catch(e){toast('الإلغاء ماتمّش، ومفيش حاجة اتغيّرت: '+((e&&e.message)||e),'bad');return false}
+    toast(`اتلغى إذن الاستلام ${g.no}`);
+  });
+}
+// posted = locked: no cancel (issues). A voucher the reviewer sent back can be cancelled and re-entered by data entry itself.
 const issueBtns=s=>(issueRemain(s)>0?`<button class="btn" data-a="iretNew" data-id="${s.id}">مرتجع من الإذن ده</button>`:'')+
   (activeDoc(s)&&!isPosted(s)&&canEditMod('approve')?`<button class="btn danger" data-a="cancelIssue" data-id="${s.id}">إلغاء الإذن</button>`:'');
 /* ---------- sequence check (تسلسل الأذون): every number in a paper book must be accounted for ---------- */
@@ -1638,7 +1656,7 @@ function rvBar(col,x){
   if((st==='entered'&&canReview())||(st==='reviewed'&&canPost()))b.push(`<button class="btn sm danger" data-a="rvBack" data-col="${col}" data-id="${x.id}">رجّعه للتصحيح</button>`);
   if(st==='returned'&&canFixDoc(col,x)&&x.status!=='void')b.push(`<button class="btn sm pri" data-a="${EDIT_ACT[col]}" data-col="${col}" data-id="${x.id}">عدّل الإذن ✎</button>`);
   if(st==='returned'&&(canEditMod(viewOfCol(col))||canReview()))b.push(`<button class="btn sm" data-a="rvSet" data-col="${col}" data-id="${x.id}" data-to="entered">مفيش تعديل، ابعته للمراجعة</button>`);
-  return`<div class="note${st==='returned'?' warn':''}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span>${chip(l,t)}${who}${st==='returned'&&x.rvNote?`<br><b>ملاحظة المراجع:</b> ${esc(x.rvNote)} · ${whoH(x.returnedBy)}`:''}${st==='posted'?'<br><small>الإذن ده اتقفل: مينفعش يتعدّل ولا يتلغي.</small>':''}</span><span class="tags">${b.join('')}</span></div>`;
+  return`<div class="note${st==='returned'?' warn':''}" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span>${chip(l,t)}${who}${st==='returned'&&x.rvNote?`<br><b>ملاحظة المراجع:</b> ${esc(x.rvNote)} · ${whoH(x.returnedBy)}`:''}${st==='posted'?`<br><small>${col==='grns'?'الإذن ده اتقفل: مينفعش يتعدّل، والإلغاء للمدير بس.':'الإذن ده اتقفل: مينفعش يتعدّل ولا يتلغي.'}</small>`:''}</span><span class="tags">${b.join('')}</span></div>`;
 }
 /* ---------- editing a voucher that came back for correction ----------
    Same voucher, same number: the fields are rewritten and stock moves by the DIFFERENCE only (one movement per
