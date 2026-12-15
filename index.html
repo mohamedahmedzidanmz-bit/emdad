@@ -3105,8 +3105,9 @@ function itemLedger(id){
 const WH_SEED=[['WH01','مخزن الخامات','raw'],['WH02','مخزن المكونات','component'],['WH03','مخزن التغليف','packaging'],['WH04','مخزن المنتج التام','finished'],['WH05','منطقة الحجر (منتظر فحص)','quarantine'],['WH06','المرفوضات والهالك','reject']];
 const whItems=w=>S.items.filter(i=>String(i.location||'').toUpperCase().startsWith(String(w.code).toUpperCase()));
 function renderWh(){
-  const list=S.warehouses.filter(w=>match(w.code,w.name,w.keeper,WH_T[w.type])).sort((a,b)=>String(a.code).localeCompare(String(b.code)));
-  const row=w=>{const it=whItems(w);return`<tr class="click" data-a="editWh" data-id="${w.id}"><td>${code(w.code)}</td><td><b>${esc(w.name)}</b>${w.notes?`<span class="sub">${esc(w.notes)}</span>`:''}</td><td>${WH_T[w.type]||'—'}</td><td>${esc(w.keeper||'—')}</td><td class="num">${it.length}</td><td class="num">${money(sum(it,i=>i.onHand*i.cost))}</td><td>${w.active==='no'?chip('موقوف','mute'):chip('شغال','ok')}</td></tr>`};
+  const whType=w=>WH_T[w.type]||w.type||'—';
+  const list=S.warehouses.filter(w=>match(w.code,w.name,w.keeper,whType(w))).sort((a,b)=>String(a.code).localeCompare(String(b.code)));
+  const row=w=>{const it=whItems(w);return`<tr class="click" data-a="editWh" data-id="${w.id}"><td>${code(w.code)}</td><td><b>${esc(w.name)}</b>${w.notes?`<span class="sub">${esc(w.notes)}</span>`:''}</td><td>${esc(whType(w))}</td><td>${esc(w.keeper||'—')}</td><td class="num">${it.length}</td><td class="num">${money(sum(it,i=>i.onHand*i.cost))}</td><td>${w.active==='no'?chip('موقوف','mute'):chip('شغال','ok')}</td></tr>`};
   const unplaced=S.items.filter(i=>!S.warehouses.some(w=>String(i.location||'').toUpperCase().startsWith(String(w.code).toUpperCase()))).length;
   return head('المخازن',`${S.warehouses.length} مخزن${S.warehouses.length&&unplaced?` · ${unplaced} صنف موقعه مش على كود مخزن`:''}`,searchBox('كود أو اسم مخزن')+`<button class="btn pri w" data-a="addWh">جديد</button>`)+
   (S.warehouses.length?`<section class="panel">${tbl(['الكود','المخزن','النوع','أمين المخزن',['أصناف','num'],['قيمة الرصيد','num'],'الحالة'],list.map(row),'مفيش نتايج للبحث ده.')}</section>`:
@@ -3117,12 +3118,12 @@ function whForm(id){
   const it=id?whItems(w):[];
   openDrawer(id?`${w.code} · ${w.name}`:'مخزن جديد',(id?(w.active==='no'?ribbon('موقوف','bad'):'')+smartRow([sb('inventory','أصناف فيه',it.length,'inv',w.code,'invTab:items'),sb('money','قيمة الرصيد',money(sum(it,i=>i.onHand*i.cost)))]):'')+`<form class="main"><div class="fg">
     ${fld('كود المخزن','code',{value:w.code||nextWhCode(id),req:true,attrs:'dir="ltr" maxlength="12"',hint:'WH01، WH02… والموقع جوه المخزن بيتكتب في الصنف: WH01-A03-2'})}
-    ${sel('النوع','type',Object.entries(WH_T),w.type)}
+    ${fld('النوع','type',{value:WH_T[w.type]||w.type||'',attrs:'list="whTypes" dir="auto"',hint:'اختار من المقترح أو اكتب نوع جديد، زي عدد وأدوات'})}
     ${fld('اسم المخزن','name',{value:w.name,req:true,full:true})}
     ${fld('أمين المخزن','keeper',{value:w.keeper})}
     ${sel('الحالة','active',[['yes','شغال'],['no','موقوف']],w.active||'yes')}
     ${area('ملاحظات (مكانه، المساحة…)','notes',w.notes)}
-  </div>${formActions(id?'احفظ':'أضف المخزن',id&&!it.length?`<button type="button" class="btn danger w" data-a="del" data-col="warehouses" data-id="${id}">احذف</button>`:'')}</form>${id?histHtml(w):''}`,
+  </div>${formActions(id?'احفظ':'أضف المخزن',id&&!it.length?`<button type="button" class="btn danger w" data-a="del" data-col="warehouses" data-id="${id}">احذف</button>`:'')}<datalist id="whTypes">${[...new Set([...Object.values(WH_T),...S.warehouses.map(x=>WH_T[x.type]||x.type||'')])].filter(Boolean).sort((a,b)=>a.localeCompare(b,'ar')).map(t=>`<option value="${esc(t)}">`).join('')}</datalist></form>${id?histHtml(w):''}`,
   async fd=>{const d=Object.fromEntries(fd);d.code=String(d.code||'').trim().toUpperCase();if(codeTaken('warehouses','code',d.code,id)){toast(`الكود ${d.code} مستخدم لمخزن تاني`,'bad');return false}await put('warehouses',id||genNo('WH'),Object.assign({},id?strip(w):{},d));toast(id?'اتحفظ المخزن':'اتضاف المخزن')});
 }
 
