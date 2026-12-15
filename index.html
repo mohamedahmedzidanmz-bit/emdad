@@ -2973,13 +2973,16 @@ async function roApply(id){
 }
 
 /* ---------- inventory ---------- */
+let movesFullLoading=false;
 function renderInv(){
   const roP=S.reorderRuns.filter(r=>r.status==='pending').length;
   const tools=seg('invTab',[['items','الأصناف'],['moves','حركة المخزون'],['ro',`مراجعة حد الطلب${roP?' ('+roP+')':''}`]]);
   if(ui.invTab==='ro')return renderReorderReview(tools);
   if(ui.invTab==='moves'){
     const mv=[...S.movements].filter(m=>match(itemName(m.itemId),m.ref,refLabel(m.ref),m.note,MV_T[m.type])).sort((a,b)=>(b.ts||0)-(a.ts||0)).slice(0,300);
-    return head('المخزون','كل حركة دخول وخروج بمرجعها.',tools+searchBox('صنف أو مرجع')+`<button class="btn pri w" data-a="move">حركة جديدة</button>`)+`<section class="panel">${tbl(['التاريخ','الصنف','الحركة',['الكمية','num'],'المرجع','ملاحظة'],mv.map(m=>`<tr><td class="code">${m.date}</td><td>${esc(itemName(m.itemId))}</td><td>${MV_T[m.type]||m.type}</td><td class="num" style="color:var(--${m.qty<0?'bad':'ok'})">${m.qty>0?'+':''}${num(m.qty,2)} ${esc(itemUnit(m.itemId))}</td><td>${refHtml(m.ref)}</td><td>${esc(m.note||'')}</td></tr>`),'مفيش حركات.')}</section>`;
+    const full=db&&db.isMovementsFull?db.isMovementsFull():true,wd=db&&db.movementsWindowDays||90;
+    const note=full?'':(movesFullLoading?`<div class="hint t-info">بيحمّل الأرشيف الكامل…</div>`:`<div class="hint t-info">البيانات هنا آخر ${wd} يوم بس، عشان التحميل يبقى أسرع.<button class="btn sm" data-a="loadMovesFull" style="margin-inline-start:8px">حمّل الأرشيف الكامل</button></div>`);
+    return head('المخزون','كل حركة دخول وخروج بمرجعها.',tools+searchBox('صنف أو مرجع')+`<button class="btn pri w" data-a="move">حركة جديدة</button>`)+note+`<section class="panel">${tbl(['التاريخ','الصنف','الحركة',['الكمية','num'],'المرجع','ملاحظة'],mv.map(m=>`<tr><td class="code">${m.date}</td><td>${esc(itemName(m.itemId))}</td><td>${MV_T[m.type]||m.type}</td><td class="num" style="color:var(--${m.qty<0?'bad':'ok'})">${m.qty>0?'+':''}${num(m.qty,2)} ${esc(itemUnit(m.itemId))}</td><td>${refHtml(m.ref)}</td><td>${esc(m.note||'')}</td></tr>`),'مفيش حركات.')}</section>`;
   }
   // filter bar: warehouse + category (scoped to the chosen warehouse) + stock state, all combinable; disabled items hidden unless asked
   // filter bar: multi-choice warehouse / category (scoped to the chosen warehouses) / stock state, all combinable; disabled hidden unless asked
@@ -4031,10 +4034,16 @@ const ACT={
   addSupRow:()=>{const w=$('#supRows');if(w)w.insertAdjacentHTML('beforeend',supRow())},
   rmLine:(d,b)=>{const w=b.closest('.lines');if(w.children.length>1||w.dataset.optional==='1')b.closest('.line').remove()},
   del:(d,b)=>arm(b,()=>run(async()=>{
-    if(d.col==='items'&&S.movements.some(m=>m.itemId===d.id)){toast('الصنف ده ليه حركات مخزنية مسجلة (استلام/صرف/جرد). مينفعش يتمسح عشان هنضيع تاريخه.','bad');return}
+    // movements loads only the last MOVEMENTS_WINDOW_DAYS by default (see backend.js) - an item whose only
+    // movements are older than that would otherwise look movement-free and get wrongly allowed to delete
+    if(d.col==='items'){
+      if(db&&db.loadMovementsFull&&!db.isMovementsFull())await db.loadMovementsFull();
+      if(S.movements.some(m=>m.itemId===d.id)){toast('الصنف ده ليه حركات مخزنية مسجلة (استلام/صرف/جرد). مينفعش يتمسح عشان هنضيع تاريخه.','bad');return}
+    }
     await remove(d.col,d.id);closeDrawer();toast('اتحذف')
   })),
   clearSample:(d,b)=>arm(b,()=>run(async()=>{let n=0;for(const c of COLS)for(const x of S[c].filter(x=>x.sample===true)){await remove(c,x.id);n++}toast(`اتمسح ${n} سجل مثال`)})),
+  loadMovesFull:()=>run(async()=>{if(!db||!db.loadMovementsFull){toast('السجل الكامل متاح بس في النسخة المتصلة بقاعدة البيانات','bad');return}movesFullLoading=true;render();try{await db.loadMovementsFull()}finally{movesFullLoading=false;render()}}),
   wipeDemo:()=>run(wipeDemo),
   toggleMaintenance:()=>run(async()=>{const on=!cfg().maintenance;await patch('settings','main',{maintenance:on});toast(on?'اتعطل البرنامج لغير المدير/الإدارة':'اتلغى التعطيل، البرنامج شغال للكل تاني')})
 };
