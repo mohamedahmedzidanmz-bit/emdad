@@ -1922,6 +1922,10 @@ async function rvSet(col,id,to,note){
   await patch(col,id,d,txt);
   if(to==='returned')await rvNotify(col,id,prev.createdBy,'returned',note||'');
   if(to==='entered')await rvFixedNotify(col,prev);
+  // posting a GRN is the last point its price/qty can ever change (it's locked after), so it's also the last
+  // guaranteed chance to catch a bill that fell out of sync with its inspections (e.g. a price correction that
+  // didn't fully propagate earlier) - see vault/projects/scm/status.md for the bug this closes
+  if(col==='grns'&&to==='posted')await resyncGrnBillOnPost(x);
   return true;
 }
 function rvBackForm(col,id){
@@ -2480,6 +2484,26 @@ async function billForAcceptedInspection(x,acc){
   const g0=S.grns.find(g=>g.no===x.grn),adj0=!prev&&g0&&g0.billAdj?Object.assign({},g0.billAdj,{discountType:'none',discountValue:0}):{};
   const draft=Object.assign({},prev,adj0,{lines}),{amount}=billNet(draft);
   await put('bills',billId,Object.assign({},prev?strip(prev):{},adj0,{no:billId,supplierId:x.supplierId,grn:x.grn,poNo:x.poNo||'',date,dueDate,lines,amount,paid:(prev&&prev.paid)||0}),prev?`تحديث الفاتورة: ${itemName(x.itemId)} ×${num(acc,2)}`:'إنشاء فاتورة من الاستلام');
+}
+// final safety net: whatever caused a bill line's price/qty to drift from its (done) inspection - a price correction
+// that didn't sync, a race, anything - posting the GRN is the last moment it can still be fixed before the voucher
+// locks for good, so re-pull every line from its inspection one last time and correct the bill if anything differs
+async function resyncGrnBillOnPost(g){
+  const b=byId('bills','BILL-'+g.no);if(!b||+b.paid)return;
+  const ins=S.inspections.filter(x=>x.grn===g.no);
+  let changed=false;
+  const lines=(b.lines||[]).map(l=>{
+    const x=ins.find(i=>i.id===l.insId);if(!x||x.status!=='done')return l;
+    const np=+x.price||0,nq=+x.accepted||0,ndp=+x.discPct||0;
+    if(!np||Math.abs(np-(+l.price||0))<1e-6&&Math.abs(nq-(+l.qty||0))<1e-6&&Math.abs(ndp-(+l.discPct||0))<1e-6)return l;
+    changed=true;
+    const nl=Object.assign({},l,{price:np,qty:nq});
+    if(ndp)Object.assign(nl,{discPct:ndp,discApplied:Math.round(nq*np*ndp/100*100)/100});else{delete nl.discPct;delete nl.discApplied}
+    return nl;
+  });
+  if(!changed)return;
+  const upd={lines};upd.amount=billNet(Object.assign({},b,upd)).amount;
+  await patch('bills',b.id,upd,`مزامنة تلقائية عند ترحيل ${g.no}: سطر كان مختلف عن سجل الفحص`);
 }
 function renderBills(){
   const totalDue=sum(S.bills,b=>Math.max(0,(+b.amount||0)-(+b.paid||0)));
