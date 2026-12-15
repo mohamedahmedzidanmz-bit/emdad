@@ -667,7 +667,7 @@ const RFQ_ST={open:['مفتوح','info'],awarded:['تمت الترسية','ok'],
 const QC_D={accept:['مقبول','ok'],conditional:['قبول مشروط','warn'],reject:['مرفوض','bad']};
 const SHIP_FLOW=['prep','shipped','transit','delivered'];
 const SHIP_ST={prep:['تجهيز','mute'],shipped:['تم الشحن','info'],transit:['في الطريق','warn'],delivered:['تم التسليم','ok'],cancelled:['ملغي','bad']};
-const MV_T={receipt:'استلام بعد الفحص',issue:'صرف',adjust:'تسوية جرد',ship:'شحن لعميل',manual:'إضافة يدوية',open:'رصيد افتتاحي',rreturn:'مرتجع لمورد',ireturn:'مرتجع من صرف',custodyOut:'تسليم عهدة',custodyRet:'ارتجاع عهدة',cancel:'إلغاء إذن (حركة عكسية)',issueEdit:'تعديل إذن صرف (الفرق)',grnEdit:'تعديل إذن استلام (الفرق)'};
+const MV_T={receipt:'استلام بعد الفحص',issue:'صرف',adjust:'تسوية جرد',ship:'شحن لعميل',manual:'إضافة يدوية',open:'رصيد افتتاحي',rreturn:'مرتجع لمورد',ireturn:'مرتجع من صرف',custodyOut:'تسليم عهدة',custodyRet:'ارتجاع عهدة',cancel:'إلغاء إذن (حركة عكسية)',issueEdit:'تعديل إذن صرف (الفرق)',grnEdit:'تعديل إذن استلام (الفرق)',rreturnEdit:'تعديل مرتجع لمورد (الفرق)'};
 const DEPTS=['الإنتاج','الصيانة','التعبئة والتغليف','الجودة','المخازن','الإدارة'];
 // departments come from the الأقسام screen once defined; until then the old fixed list
 const deptNames=()=>{const a=S.depts.filter(d=>d.active!=='no').sort((x,y)=>String(x.code).localeCompare(String(y.code))).map(d=>d.name);return a.length?a:DEPTS};
@@ -1901,7 +1901,7 @@ function docHeaderEditForm(col,id){
   async fd=>{const cur=byId(col,id);if(closedGuard(fd.get('date')))return false;const now=Date.now();
     await patch(col,id,{paperNo:String(fd.get('paperNo')||'').trim(),date:fd.get('date'),notes:fd.get('notes'),rv:'entered',editedAt:now,editedBy:me.id||'',rvLog:[...(cur.rvLog||[]),{from:rvOf(cur),to:'edited',by:me.id||'',at:now,before:snap(cur)}]},'اتعدّل بعد ملاحظة المراجع ورجع للمراجعة');await rvFixedNotify(col,cur);toast(`اتعدّل ${cur.no} ورجع للمراجعة`)});
 }
-const EDIT_ACT={issues:'issueEdit',grns:'grnEdit',rreturns:'docEdit',ireturns:'docEdit'};
+const EDIT_ACT={issues:'issueEdit',grns:'grnEdit',rreturns:'rretEdit',ireturns:'docEdit'};
 const viewOfCol=col=>({issues:'issue',grns:'grn',rreturns:'rret',ireturns:'iret'})[col];
 async function rvSet(col,id,to,note){
   const x=byId(col,id);if(!x||x.status==='cancelled')return;const from=rvOf(x);if(from==='posted'){toast('الإذن ده اترحّل خلاص','bad');return}
@@ -2276,6 +2276,44 @@ function openRret(id){
   ${r.grnId?`<div class="actions"><span></span><button class="btn" data-a="openGrn" data-id="${r.grnId}">افتح إذن الاستلام</button></div>`:''}
   ${r.status!=='credited'?`<h3 class="sec w">سجّل إشعار الخصم من المورد</h3><form id="creditForm" class="w"><div class="fg">${fld('رقم إشعار الخصم','creditNo',{req:true,attrs:'dir="ltr"'})}${fld('التاريخ','creditDate',{type:'date',value:today()})}</div><div class="actions"><span></span><button class="btn pri" type="submit">اعتمد الإشعار</button></div></form>`:''}`,
   null,body=>{const f=body.querySelector('#creditForm');if(f)bindForm(f,async fd=>{await patch('rreturns',id,{status:'credited',creditNo:fd.get('creditNo'),creditDate:fd.get('creditDate')},'إشعار خصم '+fd.get('creditNo'));toast('اتسجل إشعار الخصم');openRret(id)})});
+}
+// a return mixing in QC-rejected / cancelled-pre-QC lines also touches inspections.returned and
+// cancelled-inspection state, which this edit form doesn't reconcile - those fall back to the
+// header-only edit (paperNo/date/notes), same as before. A plain stock-sourced return is the common
+// case (confirmed 2026-12-15: 28 of 29 rreturn lines system-wide are src:'stock') and is mechanically
+// just a stock delta, same shape as issueEdit, so those get full item/qty/price editing.
+function openRretEdit(id){
+  const r=byId('rreturns',id);if(!canFixDoc('rreturns',r)){toast('الإذن ده مينفعش يتعدّل','bad');return}
+  if((r.lines||[]).some(l=>l.src!=='stock'))return docHeaderEditForm('rreturns',id);
+  openDrawer(`تعديل ${r.no}`,`<form class="main">${r.rvNote?`<div class="note warn"><span><b>ملاحظة المراجع:</b> ${esc(r.rvNote)}</span></div>`:''}<p class="f full"><small>المورد: <b>${esc(supName(r.supplierId))}</b> (مينفعش يتغيّر هنا - لو غلط، المدير يلغي الإذن ويسجّله من جديد)</small></p><div class="fg">
+    ${sel('السبب','reason',Object.entries(RR_REASON),r.reason)}
+    ${fld('رقم السند الورقي عندك (لو موجود)','paperNo',{value:r.paperNo||'',attrs:'dir="ltr"',full:true})}
+    ${fld('تاريخ المرتجع','date',{type:'date',value:r.date,req:true})}
+  </div>
+  <h3 class="sec">من المخزون</h3>
+  ${linesBlock((r.lines||[]).map(l=>({itemId:l.itemId,qty:l.qty,price:l.price})),{priceLbl:'قيمة الوحدة',addLbl:'صنف من المخزون'})}
+  <div class="fg">${area('ملاحظات / طريقة الإرجاع','notes',r.notes||'')}</div>
+  ${formActions('احفظ التعديل وابعته للمراجعة')}</form>`,
+  async fd=>saveRretEdit(id,fd));
+}
+async function saveRretEdit(id,fd){
+  const cur=byId('rreturns',id);if(!canFixDoc('rreturns',cur)){toast('الإذن ده مينفعش يتعدّل','bad');return false}
+  if((cur.lines||[]).some(l=>l.src!=='stock')){toast('الإذن ده فيه أصناف من الفحص أو استلام اتلغى، مينفعش يتعدّل من هنا. لو الكميات غلط، المدير يلغي الإذن ويسجّله من جديد','bad');return false}
+  if(closedGuard(fd.get('date')))return false;
+  const sid=cur.supplierId;
+  const lines=readLines(fd).map(l=>Object.assign(l,{src:'stock'}));
+  if(!lines.length){toast(noLinesMsg(fd),'bad');return false}
+  const oldA=aggregate(cur.lines||[]),newA=aggregate(lines),delta={};
+  new Set([...Object.keys(oldA),...Object.keys(newA)]).forEach(k=>{const d=Math.round(((newA[k]||0)-(oldA[k]||0))*1000)/1000;if(d)delta[k]=d});
+  const more={};Object.entries(delta).forEach(([k,d])=>{if(d>0)more[k]=d});
+  const short=stockShort(more);if(short.length){toast('الرصيد مش كفاية للزيادة: '+short.join('، '),'bad');return false}
+  const n=(cur.rvLog||[]).filter(e=>e.to==='edited').length+1;
+  for(const[iid,d]of Object.entries(delta))await addMovement(iid,-d,'rreturnEdit',cur.no,supName(sid),null,{key:cur.no+'-E'+n+'-'+iid,date:fd.get('date')});
+  const now=Date.now(),val=Math.round(sum(lines,l=>l.qty*l.price)*100)/100;
+  await patch('rreturns',id,{reason:fd.get('reason'),paperNo:(fd.get('paperNo')||'').trim(),date:fd.get('date'),notes:fd.get('notes'),lines,value:val,apValue:val,
+    rv:'entered',editedAt:now,editedBy:me.id||'',rvLog:[...(cur.rvLog||[]),{from:rvOf(cur),to:'edited',by:me.id||'',at:now,before:snap(cur)}]},'اتعدّل بعد ملاحظة المراجع ورجع للمراجعة');
+  await rvFixedNotify('rreturns',cur);
+  toast(`اتعدّل ${cur.no} ورجع للمراجعة`);
 }
 
 /* ---------- custody (عهد الأدوات والمهمات) ---------- */
@@ -4024,7 +4062,7 @@ const ACT={
     const c=byId('settings','main');await put('settings','main',Object.assign({},c?strip(c):{},{closedThrough:v}),'قفل الفترة لحد '+v);toast('اتقفلت الفترة لحد '+v)})),
   issueNew:d=>issueForm(d.id),issueBranch:d=>issueForm(d.id,'branch'),openIssue:d=>openIssue(d.id),editSale:d=>saleForm(d.branch,d.month),
   iretNew:d=>ireturnForm(d.id),openIret:d=>openIret(d.id),
-  rretNew:d=>rreturnForm(d.id),openRret:d=>openRret(d.id),
+  rretNew:d=>rreturnForm(d.id),openRret:d=>openRret(d.id),rretEdit:d=>openRretEdit(d.id),
   custodyNew:()=>custodyForm(),openCustody:d=>openCustody(d.id),custodySettle:d=>custodySettleForm(d.id),custodyEmp:d=>custodyEmpForm(d.id),notifs:()=>notifsDrawer(),notifSound:()=>{const on=!soundOn();try{localStorage.setItem('emdad_notif_sound',on?'on':'off')}catch(e){}if(on)playChime(true);toast(on?'صوت التنبيه اشتغل':'صوت التنبيه اتقفل');notifsDrawer()},notifAllRead:()=>run(async()=>{for(const n of unreadNotifs())await patch('notifs',n.id,{read:true});notifsDrawer()}),notifOpen:d=>run(async()=>{const n=byId('notifs',d.id);if(!n)return;if(!n.read)await patch('notifs',n.id,{read:true});const op=NOTIF_OPEN()[n.col],m=CHAT_MOD[n.col];if(!op||!ACT[op]||!byId(n.col,n.recId)){toast('السجل ده مش متاح عندك. الرسالة: '+String(n.text).slice(0,80));notifsDrawer();return}if(m&&!canSee(m)&&!canEditMod(m)){toast('الشاشة دي مش ضمن صلاحياتك، بس الرسالة وصلتك هنا','bad');notifsDrawer();return}drawerRO=m?!canEditMod(m):false;ACT[op]({id:n.recId})}),
   addShip:()=>shipForm(),editShip:d=>shipForm(d.id),shipNext:d=>run(async()=>{await shipNext(d.id);if(!$('#drawer').hidden)openShip(d.id)}),
   jrnNew:()=>journalForm(),
