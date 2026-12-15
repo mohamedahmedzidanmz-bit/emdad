@@ -2325,25 +2325,31 @@ function custodyEmployees(){return[...new Set(S.custody.map(c=>c.employee).filte
 function custodyEmpMap(){const byName={},byCode={};[...S.custody].sort((a,b)=>(a.ts||0)-(b.ts||0)).forEach(c=>{const n=String(c.employee||'').trim(),k=String(c.empCode||'').trim();if(n&&k){byName[n]=k;byCode[k.toUpperCase()]=n}});return{byName,byCode}}
 const empLabel=c=>c.empCode?`${c.employee} (${c.empCode})`:c.employee;
 function renderCustody(){
-  const list=S.custody.filter(c=>match(c.no,c.employee,c.empCode,itemName(c.itemId))).sort((a,b)=>(b.ts||0)-(a.ts||0));
+  const list=S.custody.filter(c=>match(c.no,c.employee,c.empCode,c.dept,itemName(c.itemId))).sort((a,b)=>(b.ts||0)-(a.ts||0));
   const active=S.custody.filter(c=>custodyStatus(c)==='active');
   const due=active.filter(c=>custodyDueState(c));
   const row=c=>{const st=custodyStatus(c),due=custodyDueState(c);
     const stChip=st==='closed'?chip('مقفولة','mute'):due==='bad'?chip('متأخرة التجديد','bad'):due==='warn'?chip('قربت تستحق تجديد','warn'):chip('سارية','ok');
-    return`<tr class="click" data-a="openCustody" data-id="${c.id}"><td>${code(c.no)}</td><td>${esc(itemName(c.itemId))}</td><td class="code">${esc(c.empCode||'—')}</td><td>${esc(c.employee)}</td><td class="num">${num(custodyRemain(c),2)} من ${num(c.qty,2)} ${esc(itemUnit(c.itemId))}</td><td class="num">${money((c.unitCost||0)*custodyRemain(c))}</td><td class="code">${c.date}</td><td class="code">${c.dueDate||'—'}</td><td>${stChip}</td></tr>`};
-  return head('العُهد','عُهد الأدوات والمهمات والعدد الخفيفة وملابس العمل، لكل موظف بالاسم. بالكمية وقيمتها عند التسليم.',searchBox('رقم، موظف، كود موظف، صنف')+`<button class="btn pri w" data-a="custodyNew">عهدة جديدة</button>`)+
+    return`<tr class="click" data-a="openCustody" data-id="${c.id}"><td>${code(c.no)}</td><td>${esc(itemName(c.itemId))}</td><td class="code">${esc(c.empCode||'—')}</td><td>${esc(c.employee)}</td><td>${esc(c.dept||'—')}</td><td class="num">${num(custodyRemain(c),2)} من ${num(c.qty,2)} ${esc(itemUnit(c.itemId))}</td><td class="num">${money((c.unitCost||0)*custodyRemain(c))}</td><td class="code">${c.date}</td><td class="code">${c.dueDate||'—'}</td><td>${stChip}</td></tr>`};
+  return head('العُهد','عُهد الأدوات والمهمات والعدد الخفيفة وملابس العمل، لكل موظف بالاسم. بالكمية وقيمتها عند التسليم.',searchBox('رقم، موظف، كود موظف، جهة، صنف')+`<button class="btn pri w" data-a="custodyNew">عهدة جديدة</button>`)+
   `<div class="kpis"><div class="kpi"><small>قيمة العهد السارية</small><b>${money(sum(active,c=>(c.unitCost||0)*custodyRemain(c)))}</b><span>${active.length} عهدة سارية</span></div><div class="kpi ${due.length?'warn':''}"><small>مستحقة تجديد</small><b>${due.length}</b><span>فاتت أو قربت تفوت دورة الاستبدال</span></div></div>
-  <section class="panel">${tbl(['رقم العهدة','الصنف','كود الموظف','الموظف',['الكمية','num'],['القيمة الحالية','num'],'تاريخ التسليم','تاريخ التجديد','الحالة'],list.map(row),S.custody.length?'مفيش نتايج للبحث ده.':'<b>مفيش عُهد مسجلة لسه</b>سلّم أداة أو يونيفورم لموظف من هنا.')}</section>`;
+  <section class="panel">${tbl(['رقم العهدة','الصنف','كود الموظف','الموظف','الجهة',['الكمية','num'],['القيمة الحالية','num'],'تاريخ التسليم','تاريخ التجديد','الحالة'],list.map(row),S.custody.length?'مفيش نتايج للبحث ده.':'<b>مفيش عُهد مسجلة لسه</b>سلّم أداة أو يونيفورم لموظف من هنا.')}</section>`;
 }
+// same "جهة" field issueForm uses, but showing departments and branches together in one list (custody
+// isn't split into two flows like صرف/تسليم لفرع is), so whoever holds the custody can be from either
+const deptListAll=()=>S.depts.filter(d=>d.active!=='no').sort((a,b)=>String(a.code).localeCompare(String(b.code)));
+const deptField=(value,req)=>{const dl=deptListAll();return dl.length?sel('الجهة','dept',[['','اختار'],...dl.map(d=>[d.name,`${d.name} (${(DEPT_K[d.kind]||DEPT_K.prod)[0]})`])],value||'',{full:true,req}):fld('الجهة','dept',{value:value||'',req,attrs:'list="depts"',full:true})};
 function custodyForm(){
   if(!S.items.length){toast('أضف صنف الأول','bad');return}
   openDrawer('عهدة جديدة',`<form class="main"><div class="fg">
     ${fld('كود الموظف','empCode',{req:true,attrs:'list="custCodes" dir="ltr" maxlength="20" autocomplete="off"',hint:'لو الموظف استلم عهدة قبل كده، اكتب الكود أو الاسم والتاني هيتملي لوحده'})}
     ${fld('اسم الموظف','employee',{req:true,attrs:'list="custEmps"'})}
+    ${deptField('',true)}
     ${sel('المخزن','whId',whOpts(),'',{full:true})}
     ${fld('تاريخ التسليم','date',{type:'date',value:today(),req:true})}
   </div><datalist id="custEmps">${custodyEmployees().map(e=>`<option value="${esc(e)}">`).join('')}</datalist>
   <datalist id="custCodes">${Object.entries(custodyEmpMap().byCode).sort((a,b)=>a[0].localeCompare(b[0])).map(([k,n])=>`<option value="${esc(k)}">${esc(n)}</option>`).join('')}</datalist>
+  ${deptListAll().length?'':`<datalist id="depts">${deptNames().map(d=>`<option value="${esc(d)}">`).join('')}</datalist>`}
   <h3 class="sec">الأصناف</h3>${linesBlock([],{np:true,addLbl:'صنف عهدة'})}
   <div class="fg">${area('ملاحظات','notes','')}</div>
   ${formActions('سلّم العهدة واخصم من المخزون')}</form>`,
@@ -2352,13 +2358,15 @@ function custodyForm(){
     const need=aggregate(lines),short=stockShort(need);if(short.length){toast('الرصيد مش كفاية: '+short.join('، '),'bad');return false}
     const employee=(fd.get('employee')||'').trim();if(!employee){toast('اكتب اسم الموظف','bad');return false}
     const empCode=String(fd.get('empCode')||'').trim().toUpperCase();if(!empCode){toast('اكتب كود الموظف','bad');return false}
+    const dept=(fd.get('dept')||'').trim();if(!dept){toast('اختار الجهة','bad');return false}
+    if(S.depts.length&&!S.depts.find(x=>x.name===dept&&x.active!=='no')){toast(`"${dept}" مش قسم أو فرع مسجل. اختاره من القايمة، أو سجّله الأول من شاشة «الأقسام والفروع»`,'bad');return false}
     const owner=custodyEmpMap().byCode[empCode];
     if(owner&&owner!==employee&&!confirm(`الكود ${empCode} متسجل قبل كده باسم «${owner}». تكمّل وتسجله باسم «${employee}»؟`))return false;
     const date=fd.get('date'),notes=fd.get('notes');
     for(const l of lines){
       const it=byId('items',l.itemId)||{},unitCost=+it.cost||0,cycleMonths=+it.cycleMonths||0;
       const no=formNo('CUS');
-      await put('custody',no,{no,itemId:l.itemId,employee,empCode,qty:l.qty,unitCost,returnedQty:0,lostQty:0,date,cycleMonths,dueDate:cycleMonths>0?addMonths(date,cycleMonths):'',notes,ts:Date.now()});
+      await put('custody',no,{no,itemId:l.itemId,employee,empCode,dept,qty:l.qty,unitCost,returnedQty:0,lostQty:0,date,cycleMonths,dueDate:cycleMonths>0?addMonths(date,cycleMonths):'',notes,ts:Date.now()});
       await addMovement(l.itemId,-l.qty,'custodyOut',no,`${employee} (${empCode})`,null,{key:no+'-'+l.itemId});
     }
     // older custody of the same person, recorded before codes existed, picks up the code too
@@ -2372,7 +2380,7 @@ function custodyForm(){
 function openCustody(id){
   const c=byId('custody',id);if(!c)return;const st=custodyStatus(c),due=custodyDueState(c),rem=custodyRemain(c);
   openDrawer(`عهدة ${c.no}`,statusbar([['out','مُسلّمة'],['closed','مقفولة']],st==='closed'?'closed':'out')+
-  `<div class="kv"><div><small>الموظف</small><b>${esc(c.employee)}</b></div><div><small>كود الموظف</small><b class="code">${esc(c.empCode||'—')}</b></div><div><small>الصنف</small><b>${esc(itemName(c.itemId))}</b></div><div><small>الكمية</small><b>${num(c.qty,2)} ${esc(itemUnit(c.itemId))}</b></div><div><small>المتبقي عنده</small><b>${num(rem,2)} ${esc(itemUnit(c.itemId))}</b></div><div><small>قيمة الوحدة عند التسليم</small><b>${money(c.unitCost)}</b></div><div><small>القيمة الحالية</small><b>${money(c.unitCost*rem)}</b></div><div><small>تاريخ التسليم</small><b>${c.date}</b></div>${c.dueDate?`<div><small>تاريخ التجديد (كل ${c.cycleMonths} شهر)</small><b>${due?chip(c.dueDate,due):c.dueDate}</b></div>`:''}${c.returnedQty?`<div><small>اترجع سليم</small><b>${num(c.returnedQty,2)}</b></div>`:''}${c.lostQty?`<div><small>فقد/تلف</small><b>${num(c.lostQty,2)}</b></div>`:''}</div>
+  `<div class="kv"><div><small>الموظف</small><b>${esc(c.employee)}</b></div><div><small>كود الموظف</small><b class="code">${esc(c.empCode||'—')}</b></div><div><small>الجهة</small><b>${esc(c.dept||'—')}</b></div><div><small>الصنف</small><b>${esc(itemName(c.itemId))}</b></div><div><small>الكمية</small><b>${num(c.qty,2)} ${esc(itemUnit(c.itemId))}</b></div><div><small>المتبقي عنده</small><b>${num(rem,2)} ${esc(itemUnit(c.itemId))}</b></div><div><small>قيمة الوحدة عند التسليم</small><b>${money(c.unitCost)}</b></div><div><small>القيمة الحالية</small><b>${money(c.unitCost*rem)}</b></div><div><small>تاريخ التسليم</small><b>${c.date}</b></div>${c.dueDate?`<div><small>تاريخ التجديد (كل ${c.cycleMonths} شهر)</small><b>${due?chip(c.dueDate,due):c.dueDate}</b></div>`:''}${c.returnedQty?`<div><small>اترجع سليم</small><b>${num(c.returnedQty,2)}</b></div>`:''}${c.lostQty?`<div><small>فقد/تلف</small><b>${num(c.lostQty,2)}</b></div>`:''}</div>
   ${c.notes?`<div class="note"><span>${esc(c.notes)}</span></div>`:''}
   ${histHtml(c)}
   <div class="actions"><span></span><button class="btn w" data-a="custodyEmp" data-id="${c.id}">تعديل بيانات الموظف</button>${st==='active'?`<button class="btn pri w" data-a="custodySettle" data-id="${c.id}">تسوية العهدة</button>`:''}</div>`);
@@ -2383,12 +2391,13 @@ function custodyEmpForm(id){
   openDrawer(`بيانات الموظف · عهدة ${c.no}`,`<form class="main"><div class="fg">
     ${fld('كود الموظف','empCode',{value:c.empCode||m.byName[String(c.employee||'').trim()]||'',req:true,attrs:'dir="ltr" maxlength="20" autocomplete="off"'})}
     ${fld('اسم الموظف','employee',{value:c.employee,req:true})}
+    ${deptField(c.dept,false)}
     ${sel('تطبيق على','scope',[['all','كل عُهد الموظف ده اللي من غير كود'],['one','العهدة دي بس']],'all',{full:true})}
-  </div>${formActions('احفظ')}</form>`,
-  async fd=>{const empCode=String(fd.get('empCode')||'').trim().toUpperCase(),employee=String(fd.get('employee')||'').trim();if(!empCode||!employee){toast('اكتب الاسم والكود','bad');return false}
+  </div>${deptListAll().length?'':`<datalist id="depts">${deptNames().map(d=>`<option value="${esc(d)}">`).join('')}</datalist>`}${formActions('احفظ')}</form>`,
+  async fd=>{const empCode=String(fd.get('empCode')||'').trim().toUpperCase(),employee=String(fd.get('employee')||'').trim(),dept=(fd.get('dept')||'').trim();if(!empCode||!employee){toast('اكتب الاسم والكود','bad');return false}
     const old=String(c.employee||'').trim();
     const list=fd.get('scope')==='all'?S.custody.filter(x=>x.id===c.id||(!x.empCode&&String(x.employee||'').trim()===old)):[c];
-    for(const x of list)await patch('custody',x.id,{empCode,employee},'تعديل بيانات الموظف');
+    for(const x of list)await patch('custody',x.id,Object.assign({empCode,employee},dept?{dept}:{}),'تعديل بيانات الموظف');
     toast(`اتحدّثت ${list.length} عهدة`);setTimeout(()=>openCustody(c.id),50)});
 }
 function custodySettleForm(id){
