@@ -218,12 +218,23 @@
   // it), so a partner's screens simply don't update live and need a manual refresh/reload; for the
   // clerk/items case the row itself IS still readable, so an item's own live update there would
   // arrive unmasked - a known, accepted gap, not something this view can close on its own.
+  // movements is by far the biggest, fastest-growing table (a row per stock transaction, ~12k rows and
+  // counting) and almost nothing needs the full history on every boot - onHand/cost live on the item doc
+  // itself, updated as each movement happens, not recomputed from the ledger. So by default only the last
+  // MOVEMENTS_WINDOW_DAYS days load; a screen that genuinely needs older data calls loadMovementsFull()
+  // once, which flips movementsFull on for the rest of the session (every later reload/resync stays full).
+  const MOVEMENTS_WINDOW_DAYS = 90;
+  let movementsFull = false;
+  const cutoffDate = () => { const d = new Date(); d.setDate(d.getDate() - MOVEMENTS_WINDOW_DAYS); return d.toISOString().slice(0, 10); };
   async function loadCol(col) {
     const all = new Map();
     const table = (isPartner && PARTNER_SCALED_COLS.has(col)) ? 'docs_for_partner'
       : col === 'items' ? 'docs_items_masked' : 'docs';
+    const windowed = col === 'movements' && !movementsFull;
     for (let from = 0; ; from += 1000) {
-      const { data, error } = await withAuth(() => sb.from(table).select('id,data').eq('col', col).range(from, from + 999));
+      let q = sb.from(table).select('id,data').eq('col', col);
+      if (windowed) q = q.gte('data->>date', cutoffDate());
+      const { data, error } = await withAuth(() => q.range(from, from + 999));
       if (error) throw mapErr(error);
       data.forEach(r => all.set(r.id, r.data));
       if (data.length < 1000) break;
@@ -258,6 +269,11 @@
   window.addEventListener('pageshow', () => { if (session) resyncAll(); });
   const db = {
     async rpc(fn, args) { const { data, error } = await withAuth(() => sb.rpc(fn, args)); if (error) throw mapErr(error); return data; },
+    movementsWindowDays: MOVEMENTS_WINDOW_DAYS,
+    isMovementsFull: () => movementsFull,
+    // a screen that needs the complete movement history (not just the last MOVEMENTS_WINDOW_DAYS days)
+    // calls this once; it reloads movements in full and stays full for the rest of the session
+    async loadMovementsFull() { if (movementsFull) return; movementsFull = true; if (subs.has('movements')) await loadCol('movements'); },
     collection(col) {
       return {
         doc(id) {
