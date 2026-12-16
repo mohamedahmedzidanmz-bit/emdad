@@ -3205,8 +3205,10 @@ function refDoc(ref){
 }
 const refLabel=ref=>{const d=refDoc(ref);return d?d.label:String(ref||'')};
 const refHtml=ref=>{if(!ref)return'—';const d=refDoc(ref);return d?`<button type="button" class="btn sm" data-a="${d.act}" data-id="${esc(d.id)}">${esc(d.label)}</button>${d.sub?`<span class="sub code">${esc(d.sub)}</span>`:''}`:code(ref)};
+// sort by the voucher's own (business) date first, not by when it was typed into the system - a back-dated
+// correction entered later must still land in its real place in the ledger, or the running balance reads as nonsense
 function ledgerRows(id){
-  const mv=S.movements.filter(m=>m.itemId===id).sort((a,b)=>(a.ts||0)-(b.ts||0));
+  const mv=S.movements.filter(m=>m.itemId===id).sort((a,b)=>String(a.date||'').localeCompare(String(b.date||''))||(a.ts||0)-(b.ts||0));
   let bal=0;return mv.map(m=>{bal+=(+m.qty||0);return Object.assign({},m,{bal})});
 }
 function itemLedger(id){
