@@ -676,7 +676,7 @@ const deptKind=n=>{const d=deptByName(n);return d?d.kind:'prod'};
 const deptNamesByKind=k=>S.depts.filter(d=>d.active!=='no'&&d.kind===k).sort((x,y)=>String(x.code).localeCompare(String(y.code))).map(d=>d.name);
 const RR_REASON={quality:'رفض جودة في الفحص',defect:'عيب ظهر بعد الاستلام',excess:'زيادة عن المطلوب',spec:'غير مطابق للمواصفات',mistake:'خطأ في تسجيل الاستلام'};
 const IR_REASON={surplus:'فائض عن الحاجة',wrong:'خطأ في الصرف',damaged:'تالف أثناء التشغيل',other:'أخرى'};
-const RR_ST={sent:['اتبعت للمورد','warn'],credited:['اتعمل إشعار خصم','ok']};
+const RR_ST={sent:['اتبعت للمورد','warn'],credited:['اتعمل إشعار خصم','ok'],cancelled:['ملغي','bad']};
 const pendingRej=sid=>S.inspections.filter(x=>x.status==='done'&&(!sid||x.supplierId===sid)&&(+x.rejected||0)-(+x.returned||0)>1e-9);
 const pendingPreQc=sid=>S.inspections.filter(x=>x.status==='pending'&&(!sid||x.supplierId===sid));
 // ANSI/ASQ Z1.4, General Inspection Level II, single sampling normal, AQL 2.5: [max lot, sample n, accept no.]
@@ -2203,7 +2203,7 @@ function renderRret(){
   const pend=pendingRej();
   const list=S.rreturns.filter(r=>match(r.no,supName(r.supplierId),r.creditNo,r.paperNo,...(r.lines||[]).map(l=>itemName(l.itemId)))).sort((a,b)=>(b.ts||0)-(a.ts||0));
   const rows=list.map(r=>{const[l,t]=RR_ST[r.status]||RR_ST.sent;return`<tr class="click" data-a="openRret" data-id="${r.id}"><td>${code(r.no)}${r.paperNo?`<span class="sub code">سند ${esc(r.paperNo)}</span>`:''}</td><td class="code">${r.date}</td><td>${esc(supName(r.supplierId))}</td><td>${linesSummary(r.lines)}</td><td>${RR_REASON[r.reason]||'—'}</td><td class="num">${money(r.value)}</td><td>${chip(l,t)}${r.creditNo?`<span class="sub code">${esc(r.creditNo)}</span>`:''}</td><td>${whoH(r.createdBy)}</td></tr>`});
-  const open=S.rreturns.filter(r=>r.status!=='credited');
+  const open=S.rreturns.filter(r=>r.status!=='credited'&&r.status!=='cancelled');
   return head('مرتجعات استلام','بضاعة راجعة للمورد: مرفوضات الفحص، أو عيوب ظهرت بعد ما دخلت المخزون.',searchBox('رقم، مورد، إشعار خصم، صنف')+`<button class="btn pri w" data-a="rretNew">مرتجع لمورد</button>`)+
   `<div class="kpis"><div class="kpi ${pend.length?'warn':''}"><small>مرفوضات لسه عندك</small><b>${pend.length}</b><span>${num(sum(pend,x=>x.rejected-(x.returned||0)),2)} وحدة في منطقة المرفوضات</span></div><div class="kpi ${open.length?'warn':''}"><small>منتظر إشعار خصم</small><b>${open.length}</b><span>${money(sum(open,r=>r.value))} مستحقة من الموردين</span></div><div class="kpi"><small>إجمالي المرتجعات</small><b>${money(sum(S.rreturns,r=>r.value))}</b><span>${S.rreturns.length} إذن مرتجع</span></div></div>
   ${pend.length?`<section class="panel"><h2>مرفوضات منتظرة الإرجاع</h2>${tbl(['المورد','الصنف','اللوط',['المرفوض','num'],['اللي رجع','num'],'NCR',''],pend.map(x=>`<tr><td>${esc(supName(x.supplierId))}</td><td>${esc(itemName(x.itemId))}</td><td>${code(x.lot)}</td><td class="num">${num(x.rejected,2)}</td><td class="num">${num(x.returned||0,2)}</td><td>${x.ncr?code(x.ncr):'—'}</td><td><button class="btn sm danger w" data-a="rretNew" data-id="${x.supplierId}">رجّع</button></td></tr>`),'')}</section>`:''}
@@ -2275,11 +2275,37 @@ function openRret(id){
   const r=byId('rreturns',id);if(!r)return;const[l,t]=RR_ST[r.status]||RR_ST.sent;
   openDrawer(`مرتجع ${r.no}`,statusbar([['sent','اتبعت للمورد'],['credited','إشعار خصم']],r.status==='credited'?'credited':'sent')+rvBar('rreturns',r)+`<div class="kv"><div><small>المورد</small><b>${esc(supName(r.supplierId))}</b></div><div><small>التاريخ</small><b>${r.date}</b></div><div><small>السبب</small><b>${RR_REASON[r.reason]||'—'}</b></div><div><small>القيمة</small><b>${money(r.value)}</b></div><div><small>الحالة</small><b>${chip(l,t)}</b></div>${r.creditNo?`<div><small>إشعار الخصم</small><b>${code(r.creditNo)}</b></div>`:''}${r.grnNo?`<div><small>إذن الاستلام</small><b>${code(r.grnNo)}</b></div>`:''}${r.paperNo?`<div><small>رقم السند الورقي</small><b>${esc(r.paperNo)}</b></div>`:''}</div>
   <div class="panel">${tbl(['الصنف','المصدر',['الكمية','num'],['قيمة الوحدة','num'],['القيمة','num']],(r.lines||[]).map(x=>`<tr><td>${esc(itemName(x.itemId))}${x.lot?`<span class="sub code">${esc(x.lot)}</span>`:''}</td><td>${x.src==='rejected'?chip('مرفوض في الفحص','warn'):x.src==='pending'?chip('استلام غلط، ملغي قبل الفحص','mute'):chip('من المخزون','info')}</td><td class="num">${num(x.qty,2)} ${esc(itemUnit(x.itemId))}</td><td class="num">${money(x.price)}</td><td class="num">${money(x.qty*x.price)}</td></tr>`),'—')}</div>
+  ${cancelRibbon(r)}
   ${r.notes?`<div class="note"><span>${esc(r.notes)}</span></div>`:''}
   ${histHtml(r)}
   ${r.grnId?`<div class="actions"><span></span><button class="btn" data-a="openGrn" data-id="${r.grnId}">افتح إذن الاستلام</button></div>`:''}
-  ${r.status!=='credited'?`<h3 class="sec w">سجّل إشعار الخصم من المورد</h3><form id="creditForm" class="w"><div class="fg">${fld('رقم إشعار الخصم','creditNo',{req:true,attrs:'dir="ltr"'})}${fld('التاريخ','creditDate',{type:'date',value:today()})}</div><div class="actions"><span></span><button class="btn pri" type="submit">اعتمد الإشعار</button></div></form>`:''}`,
+  ${activeDoc(r)&&!isPosted(r)&&r.status!=='credited'&&canEditMod('approve')?`<div class="actions"><span></span><button class="btn danger" data-a="cancelRret" data-id="${r.id}">إلغاء المرتجع</button></div>`:''}
+  ${activeDoc(r)&&r.status!=='credited'?`<h3 class="sec w">سجّل إشعار الخصم من المورد</h3><form id="creditForm" class="w"><div class="fg">${fld('رقم إشعار الخصم','creditNo',{req:true,attrs:'dir="ltr"'})}${fld('التاريخ','creditDate',{type:'date',value:today()})}</div><div class="actions"><span></span><button class="btn pri" type="submit">اعتمد الإشعار</button></div></form>`:''}`,
   null,body=>{const f=body.querySelector('#creditForm');if(f)bindForm(f,async fd=>{await patch('rreturns',id,{status:'credited',creditNo:fd.get('creditNo'),creditDate:fd.get('creditDate')},'إشعار خصم '+fd.get('creditNo'));toast('اتسجل إشعار الخصم');openRret(id)})});
+}
+// manager-only: cancel a return entered by mistake. Mirrors rreturnForm's forward effects in reverse, per line's src:
+// stock → the deduction reverses with a 'cancel' movement; rejected → its inspection's "returned" tracking steps back
+// so the rejected qty shows pending-return again; pending → the inspection that got cancelled when the return was
+// made goes back to 'pending' so QC can run on it. Blocked once posted (locked, same rule as issues) or once a credit
+// note from the supplier is already on file (status:'credited' - that needs accounts to sort out first).
+function cancelRretForm(id){
+  const r=byId('rreturns',id);if(!r||!activeDoc(r))return;
+  if(isPosted(r)){toast('المرتجع ده اترحّل واتقفل، مينفعش يتلغي','bad');return}
+  if(r.status==='credited'){toast('اتسجل عليه إشعار خصم من المورد، الإلغاء محتاج مراجعة الحسابات الأول','bad');return}
+  if(!canEditMod('approve')){toast('الإلغاء للمدير بس','bad');return}
+  const stockQty=sum((r.lines||[]).filter(l=>l.src==='stock'),l=>l.qty);
+  openDrawer(`إلغاء مرتجع ${r.no}`,`<form class="main"><div class="note"><span>المرتجع مش هيتمسح: هيفضل ظاهر وعليه «ملغي» والسبب.${stockQty?` <b>${num(stockQty,2)}</b> من الكمية هترجع تتخصم من المخزون تاني (زي ما كانت قبل المرتجع).`:''}</span></div>
+  <div class="fg">${area('سبب الإلغاء','reason','',{req:true})}</div>${formActions('ألغي المرتجع')}</form>`,
+  async fd=>{const reason=String(fd.get('reason')||'').trim();if(!reason){toast('اكتب سبب الإلغاء','bad');return false}
+    const cur=byId('rreturns',id);if(!cur||!activeDoc(cur))return false;
+    for(const l of cur.lines||[]){
+      if(l.src==='stock')await addMovement(l.itemId,l.qty,'cancel',cur.no,'إلغاء مرتجع: '+reason,null,{key:cur.no+'-CX-'+l.itemId,date:today()});
+      else if(l.src==='rejected'&&l.insId){const x=byId('inspections',l.insId);if(x)await patch('inspections',l.insId,{returned:Math.max(0,Math.round(((+x.returned||0)-l.qty)*1000)/1000)},'إلغاء مرتجع '+cur.no)}
+      else if(l.src==='pending'&&l.insId){const x=byId('inspections',l.insId);if(x&&x.status==='cancelled')await patch('inspections',l.insId,{status:'pending'},'إلغاء مرتجع '+cur.no+'، رجع لانتظار الفحص')}
+    }
+    await patch('rreturns',id,{status:'cancelled',cancelReason:reason,cancelledBy:me.id||'',cancelledAt:Date.now(),rvLog:[...(cur.rvLog||[]),{from:rvOf(cur),to:'cancelled',by:me.id||'',at:Date.now(),note:reason}]},'إلغاء المرتجع: '+reason);
+    toast(`اتلغى المرتجع ${cur.no}`);
+  });
 }
 // a return mixing in QC-rejected / cancelled-pre-QC lines also touches inspections.returned and
 // cancelled-inspection state, which this edit form doesn't reconcile - those fall back to the
@@ -2446,7 +2472,7 @@ const advanceLeft=sid=>sum(S.payments.filter(p=>p.supplierId===sid&&p.advance),p
 const rrAP=r=>r.apValue!=null?+r.apValue:(r.lines||[]).some(l=>l.src)?Math.round(sum((r.lines||[]).filter(l=>l.src==='stock'),l=>l.qty*l.price)*100)/100:(+r.value||0);
 function supplierDue(sid){
   const billsDue=sum(S.bills.filter(b=>b.supplierId===sid),b=>Math.max(0,(+b.amount||0)-(+b.paid||0)));
-  const returned=sum(S.rreturns.filter(r=>r.supplierId===sid),rrAP);
+  const returned=sum(S.rreturns.filter(r=>r.supplierId===sid&&r.status!=='cancelled'),rrAP);
   return Math.round((billsDue-returned-advanceLeft(sid))*100)/100;
 }
 function termsDays(terms){const m=String(terms||'').match(/\d+/);return m?+m[0]:0}
@@ -2585,7 +2611,7 @@ function supplierLedgerRows(sid,from,to){
   const grnOf=b=>S.grns.find(g=>'BILL-'+g.no===b.id||(b.grn&&g.no===b.grn));
   const bills=S.bills.filter(b=>b.supplierId===sid).map(b=>{const g=!b.opening&&grnOf(b);return{date:b.date,type:b.opening?'opening':'bill',ref:g?g.no:b.no,paper:g?(g.paperNo||''):'',dn:g?(g.dn||''):'',bill:b.no,lk:g?['grns',g.id]:['bills',b.id],debit:+b.amount||0,credit:0,ts:b.ts||0}});
   const pays=S.payments.filter(p=>p.supplierId===sid).map(p=>({date:p.date,type:p.advance?'advance':'payment',ref:p.no,paper:p.ref||'',lk:['payments',p.id],debit:0,credit:+p.amount||0,ts:p.ts||0}));
-  const rets=S.rreturns.filter(r=>r.supplierId===sid).map(r=>({date:r.date,type:'return',ref:r.no,paper:r.paperNo||'',lk:['rreturns',r.id],debit:0,credit:rrAP(r),ts:r.ts||0}));
+  const rets=S.rreturns.filter(r=>r.supplierId===sid&&r.status!=='cancelled').map(r=>({date:r.date,type:'return',ref:r.no,paper:r.paperNo||'',lk:['rreturns',r.id],debit:0,credit:rrAP(r),ts:r.ts||0}));
   const all=[...bills,...pays,...rets].sort((a,b)=>(a.date||'').localeCompare(b.date||'')||a.ts-b.ts);
   let bal=0,opening=0;const rows=[];
   for(const r of all){
@@ -3631,7 +3657,7 @@ function reportData(){
   const pos=S.pos.filter(p=>inR(p.date,R)&&p.status!=='cancelled');
   const grns=S.grns.filter(g=>activeDoc(g)&&inR(g.date,R));
   const ins=S.inspections.filter(x=>x.status==='done'&&inR(x.inspectedAt,R));
-  const iss=S.issues.filter(x=>activeDoc(x)&&inR(x.date,R)),rr=S.rreturns.filter(x=>inR(x.date,R)),ir=S.ireturns.filter(x=>inR(x.date,R));
+  const iss=S.issues.filter(x=>activeDoc(x)&&inR(x.date,R)),rr=S.rreturns.filter(x=>activeDoc(x)&&inR(x.date,R)),ir=S.ireturns.filter(x=>inR(x.date,R));
   const sav=[];
   S.rfqs.filter(r=>r.status==='awarded'&&r.poId).forEach(r=>{const po=byId('pos',r.poId);if(!po||!inR(po.date,R))return;const qs=r.quotes||[],aw=qs.find(q=>q.id===r.awardedQuoteId);if(!aw)return;const others=qs.filter(q=>q.id!==aw.id&&+q.price>0);if(!others.length)return;const avg=sum(others,cmpPrice)/others.length,qty=(po.lines&&po.lines[0]||{}).qty||r.qty;sav.push({r,aw,avg,qty,n:qs.length,saving:(avg-cmpPrice(aw))*qty})});
   const sup=S.suppliers.map(s=>{const sp=sum(pos.filter(p=>p.supplierId===s.id),poValue),si=ins.filter(x=>x.supplierId===s.id),q=sum(si,x=>x.qty),a=sum(si,x=>x.accepted);let rc=0,on=0;S.pos.filter(p=>p.supplierId===s.id).forEach(p=>(p.receipts||[]).forEach(x=>{if(!inR(x.date,R))return;rc++;if(!p.expected||x.date<=p.expected)on++}));return{s,spend:sp,lots:si.length,quality:q?a/q*100:null,onTime:rc?on/rc*100:null,receipts:rc,ret:sum(rr.filter(x=>x.supplierId===s.id),x=>x.value)}}).filter(x=>x.spend||x.lots||x.receipts||x.ret).sort((a,b)=>b.spend-a.spend);
@@ -3641,7 +3667,7 @@ function reportData(){
     issVal:sum(iss,s=>sum(s.lines||[],l=>l.qty*l.cost)),rrVal:sum(rr,x=>x.value),savTotal:sum(sav,x=>x.saving),
     shipOut:S.shipments.filter(s=>inR(s.shippedAt,R)).length,shipDel:S.shipments.filter(s=>inR(s.deliveredAt,R)).length,
     invVal:sum(S.items,i=>i.onHand*i.cost),low:S.items.filter(isLow),pendAppr:S.pos.filter(p=>poStatus(p)==='pending'),
-    overdue:S.pos.filter(p=>['sent','partial'].includes(poStatus(p))&&p.expected&&p.expected<today()),rejPend:pendingRej(),creditPend:S.rreturns.filter(x=>x.status!=='credited')};
+    overdue:S.pos.filter(p=>['sent','partial'].includes(poStatus(p))&&p.expected&&p.expected<today()),rejPend:pendingRej(),creditPend:S.rreturns.filter(x=>x.status!=='credited'&&x.status!=='cancelled')};
 }
 function renderReports(){
   const D=reportData(),acc=D.insQ?D.insA/D.insQ*100:null;
@@ -4102,7 +4128,7 @@ const ACT={
     const c=byId('settings','main');await put('settings','main',Object.assign({},c?strip(c):{},{closedThrough:v}),'قفل الفترة لحد '+v);toast('اتقفلت الفترة لحد '+v)})),
   issueNew:d=>issueForm(d.id),issueBranch:d=>issueForm(d.id,'branch'),openIssue:d=>openIssue(d.id),editSale:d=>saleForm(d.branch,d.month),
   iretNew:d=>ireturnForm(d.id),openIret:d=>openIret(d.id),
-  rretNew:d=>rreturnForm(d.id),openRret:d=>openRret(d.id),rretEdit:d=>openRretEdit(d.id),
+  rretNew:d=>rreturnForm(d.id),openRret:d=>openRret(d.id),rretEdit:d=>openRretEdit(d.id),cancelRret:d=>cancelRretForm(d.id),
   custodyNew:()=>custodyForm(),openCustody:d=>openCustody(d.id),custodySettle:d=>custodySettleForm(d.id),custodyEmp:d=>custodyEmpForm(d.id),notifs:()=>notifsDrawer(),notifSound:()=>{const on=!soundOn();try{localStorage.setItem('emdad_notif_sound',on?'on':'off')}catch(e){}if(on)playChime(true);toast(on?'صوت التنبيه اشتغل':'صوت التنبيه اتقفل');notifsDrawer()},notifAllRead:()=>run(async()=>{for(const n of unreadNotifs())await patch('notifs',n.id,{read:true});notifsDrawer()}),notifOpen:d=>run(async()=>{const n=byId('notifs',d.id);if(!n)return;if(!n.read)await patch('notifs',n.id,{read:true});const op=NOTIF_OPEN()[n.col],m=CHAT_MOD[n.col];if(!op||!ACT[op]||!byId(n.col,n.recId)){toast('السجل ده مش متاح عندك. الرسالة: '+String(n.text).slice(0,80));notifsDrawer();return}if(m&&!canSee(m)&&!canEditMod(m)){toast('الشاشة دي مش ضمن صلاحياتك، بس الرسالة وصلتك هنا','bad');notifsDrawer();return}drawerRO=m?!canEditMod(m):false;ACT[op]({id:n.recId})}),
   addShip:()=>shipForm(),editShip:d=>shipForm(d.id),shipNext:d=>run(async()=>{await shipNext(d.id);if(!$('#drawer').hidden)openShip(d.id)}),
   jrnNew:()=>journalForm(),
