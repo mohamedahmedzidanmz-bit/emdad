@@ -3829,12 +3829,12 @@ function buildWorkbook(X,D){
   r=1;const rRows=[];D.rr.forEach(x=>(x.lines||[]).forEach(l=>{r++;rRows.push(['مرتجع لمورد',x.no,x.date,supName(x.supplierId),itemName(l.itemId),n(l.qty),n(l.price),f(`F${r}*G${r}`,N,l.qty*l.price),(l.src==='rejected'?'مرفوض في الفحص':'من المخزون')+(x.creditNo?' · إشعار '+x.creditNo:'')])}));
   D.ir.forEach(x=>(x.lines||[]).forEach(l=>{r++;rRows.push(['مرتجع صرف',x.no,x.date,x.dept||'',itemName(l.itemId),n(l.qty),n(l.cost),f(`F${r}*G${r}`,N,l.qty*l.cost),x.condition==='good'?'سليم: رجع المخزون':'تالف'])}));
   const nR=sheet('المرتجعات',['النوع','الرقم','التاريخ','الطرف','الصنف','الكمية','قيمة الوحدة','القيمة','ملاحظة'],rRows,[14,16,11,24,30,10,12,14,28]);
-  r=1;const sRows=[...S.items].sort((a,b)=>(a.sku||'').localeCompare(b.sku||'')).map(i=>{r++;return[i.sku||'',i.name,ITEM_T[i.type]||'',i.unit||'',n(i.onHand),n(i.cost),f(`E${r}*F${r}`,N,(+i.onHand||0)*(+i.cost||0)),n(i.reorder),n(i.safety),{t:'s',v:(+i.onHand||0)<=0?'نفد':(+i.onHand||0)<=(+i.safety||0)?'تحت مخزون الأمان':(+i.onHand||0)<=(+i.reorder||0)?'وصل حد الطلب':'كافي',f:`IF(E${r}<=0,"نفد",IF(E${r}<=I${r},"تحت مخزون الأمان",IF(E${r}<=H${r},"وصل حد الطلب","كافي")))`},+i.price?n(i.price):'']});
-  const nS=sheet('المخزون',['الكود','الصنف','النوع','الوحدة','الرصيد','تكلفة الوحدة','القيمة','حد إعادة الطلب','مخزون الأمان','الحالة','سعر البيع للفروع'],sRows,[12,32,12,8,12,12,14,14,12,18,14]);
+  r=1;const sRows=[...S.items].sort((a,b)=>(a.sku||'').localeCompare(b.sku||'')).map(i=>{r++;return[i.sku||'',i.name,whLabel(i.location),ITEM_T[i.type]||'',i.unit||'',n(i.onHand),n(i.cost),f(`F${r}*G${r}`,N,(+i.onHand||0)*(+i.cost||0)),n(i.reorder),n(i.safety),{t:'s',v:(+i.onHand||0)<=0?'نفد':(+i.onHand||0)<=(+i.safety||0)?'تحت مخزون الأمان':(+i.onHand||0)<=(+i.reorder||0)?'وصل حد الطلب':'كافي',f:`IF(F${r}<=0,"نفد",IF(F${r}<=J${r},"تحت مخزون الأمان",IF(F${r}<=I${r},"وصل حد الطلب","كافي")))`},+i.price?n(i.price):'']});
+  const nS=sheet('المخزون',['الكود','الصنف','المخزن','النوع','الوحدة','الرصيد','تكلفة الوحدة','القيمة','حد إعادة الطلب','مخزون الأمان','الحالة','سعر البيع للفروع'],sRows,[12,32,18,12,8,12,12,14,14,12,18,14]);
   sheet('الموردين',['المورد','حجم التعامل','لوطات مفحوصة','نسبة القبول','الالتزام بالمواعيد','مرتجعات'],D.sup.map(x=>[x.s.name,n(x.spend),n(x.lots,'0'),x.quality==null?'':n(x.quality/100,P),x.onTime==null?'':n(x.onTime/100,P),n(x.ret)]),[28,16,14,14,16,14]);
   const lastMove={};S.movements.forEach(m=>{if((m.ts||0)>(lastMove[m.itemId]||0))lastMove[m.itemId]=m.ts});
-  r=1;const stRows=[...S.items].filter(i=>(+i.onHand||0)>0).map(i=>{const lt=lastMove[i.id]||+i.createdAt||0,days=lt?Math.floor((Date.now()-lt)/86400000):'';return{i,lt,days}}).sort((a,b)=>(b.days===''?-1:b.days)-(a.days===''?-1:a.days)).map(({i,lt,days})=>{r++;return[i.sku||'',i.name,ITEM_T[i.type]||'',n(i.onHand),n(i.cost),f(`D${r}*E${r}`,N,(+i.onHand||0)*(+i.cost||0)),lt?fmtTs(lt).slice(0,10):'مفيش حركة مسجلة',{t:'n',v:days===''?0:days,z:'0'},{t:'s',v:(days===''||days>=90)?'راكد':'نشط',f:`IF(OR(H${r}="",H${r}>=90),"راكد","نشط")`}]});
-  sheet('البضاعة الراكدة',['الكود','الصنف','النوع','الرصيد','تكلفة الوحدة','القيمة','تاريخ آخر حركة','أيام من غير حركة','الحالة'],stRows,[12,32,12,10,12,14,16,16,10]);
+  r=1;const stRows=[...S.items].filter(i=>(+i.onHand||0)>0).map(i=>{const lt=lastMove[i.id]||+i.createdAt||0,days=lt?Math.floor((Date.now()-lt)/86400000):'';return{i,lt,days}}).sort((a,b)=>(b.days===''?-1:b.days)-(a.days===''?-1:a.days)).map(({i,lt,days})=>{r++;return[i.sku||'',i.name,whLabel(i.location),ITEM_T[i.type]||'',n(i.onHand),n(i.cost),f(`E${r}*F${r}`,N,(+i.onHand||0)*(+i.cost||0)),lt?fmtTs(lt).slice(0,10):'مفيش حركة مسجلة',{t:'n',v:days===''?0:days,z:'0'},{t:'s',v:(days===''||days>=90)?'راكد':'نشط',f:`IF(OR(I${r}="",I${r}>=90),"راكد","نشط")`}]});
+  sheet('البضاعة الراكدة',['الكود','الصنف','المخزن','النوع','الرصيد','تكلفة الوحدة','القيمة','تاريخ آخر حركة','أيام من غير حركة','الحالة'],stRows,[12,32,18,12,10,12,14,16,16,10]);
   const q=s=>`'${s}'`;
   const sum_=(s,c,k,v)=>f(`SUM(${q(s)}!${c}2:${c}${last(k)})`,N,v);
   const linesVal=(arr,key)=>sum(arr,x=>sum(x.lines||[],l=>l.qty*l[key]));
@@ -3850,8 +3850,8 @@ function buildWorkbook(X,D){
     ['تسليم الفروع بسعر البيع',sum_('الصرف','M',nI,brSale)],['هامش تسليم الفروع',sum_('الصرف','N',nI,brSale-brCost)],
     ['مرتجعات لموردين',f(`SUMIF(${q('المرتجعات')}!A2:A${last(nR)},"مرتجع لمورد",${q('المرتجعات')}!H2:H${last(nR)})`,N,linesVal(D.rr,'price'))],
     ['مرتجعات صرف',f(`SUMIF(${q('المرتجعات')}!A2:A${last(nR)},"مرتجع صرف",${q('المرتجعات')}!H2:H${last(nR)})`,N,linesVal(D.ir,'cost'))],
-    ['قيمة المخزون الحالية',sum_('المخزون','G',nS,D.invVal)],
-    ['أصناف محتاجة توريد',f(`COUNTIF(${q('المخزون')}!J2:J${last(nS)},"<>كافي")-COUNTBLANK(${q('المخزون')}!J2:J${last(nS)})`,'0',D.low.length)],
+    ['قيمة المخزون الحالية',sum_('المخزون','H',nS,D.invVal)],
+    ['أصناف محتاجة توريد',f(`COUNTIF(${q('المخزون')}!K2:K${last(nS)},"<>كافي")-COUNTBLANK(${q('المخزون')}!K2:K${last(nS)})`,'0',D.low.length)],
     ['أوامر بانتظار الاعتماد',n(D.pendAppr.length,'0')],['أوامر متأخرة',n(D.overdue.length,'0')]];
   const ws=X.utils.aoa_to_sheet(summary);ws['!cols']=[{wch:28},{wch:20}];X.utils.book_append_sheet(wb,ws,'ملخص');
   wb.SheetNames=['ملخص',...wb.SheetNames.filter(s=>s!=='ملخص')];
