@@ -3781,8 +3781,9 @@ function buildWorkbook(X,D){
   const N='#,##0.00',P='0.0%',f=(x,z,v)=>({t:'n',f:x,v:Math.round((+v||0)*10000)/10000,z:z||N}),n=(v,z)=>({t:'n',v:+v||0,z:z||N});
   const sheet=(name,head,rows,widths)=>{const ws=X.utils.aoa_to_sheet([head,...rows]);ws['!cols']=widths.map(w=>({wch:w}));X.utils.book_append_sheet(wb,ws,name);return rows.length};
   const last=k=>Math.max(2,k+1);
-  let r=1;const poRows=[];D.pos.forEach(p=>(p.lines||[]).forEach(l=>{r++;poRows.push([p.no,p.date,supName(p.supplierId),PO_ST[poStatus(p)][0],itemName(l.itemId),n(l.qty),n(l.price),f(`F${r}*G${r}`,N,l.qty*l.price),n(l.received||0),uLabel(p.createdBy)])}));
-  const nPo=sheet('أوامر الشراء',['رقم الأمر','التاريخ','المورد','الحالة','الصنف','الكمية','سعر الوحدة','الإجمالي','المستلم','بواسطة'],poRows,[16,11,24,16,30,10,12,14,10,16]);
+  const whOfItem=itemId=>whLabel((byId('items',itemId)||{}).location);
+  let r=1;const poRows=[];D.pos.forEach(p=>(p.lines||[]).forEach(l=>{r++;poRows.push([p.no,p.date,supName(p.supplierId),PO_ST[poStatus(p)][0],itemName(l.itemId),whOfItem(l.itemId),n(l.qty),n(l.price),f(`G${r}*H${r}`,N,l.qty*l.price),n(l.received||0),uLabel(p.createdBy)])}));
+  const nPo=sheet('أوامر الشراء',['رقم الأمر','التاريخ','المورد','الحالة','الصنف','المخزن','الكمية','سعر الوحدة','الإجمالي','المستلم','بواسطة'],poRows,[16,11,24,16,30,18,10,12,14,10,16]);
   // الاستلام = the accountant's purchase ledger: one row per item line (valued on the ACCEPTED qty, net of its line
   // discount), then per receipt its invoice-level rows (invoice discount −, delivery +, tax +, loading for the workers),
   // then supplier returns as negative rows. Column P says what counts toward what the supplier is owed:
@@ -3796,20 +3797,20 @@ function buildWorkbook(X,D){
       const done=x&&x.status==='done',canc=x&&x.status==='cancelled',bl=bill&&x?(bill.lines||[]).find(b=>b.insId===x.id):null;
       const acc=done?(+x.accepted||0):canc?0:(+l.qty||0),price=bl?(+bl.price||0):(+l.price||0),dp=bl?(+bl.discPct||0):(+l.discPct||0);
       const st=done?(+x.rejected>0?`مقبول ${num(acc,2)} · مرفوض ${num(x.rejected,2)}`:'مقبول'):canc?'اتلغى':PEND;
-      r++;gRows.push(['صنف',...head,itemName(l.itemId),n(l.qty),n(acc),n(price),f(`J${r}*K${r}`,N,acc*price),n(dp,'0.##'),f(`L${r}*M${r}/100`,N,acc*price*dp/100),f(`L${r}-N${r}`,N,acc*price*(1-dp/100)),done?AP:canc?'لا':PEND,st])});
+      r++;gRows.push(['صنف',...head,itemName(l.itemId),whOfItem(l.itemId),n(l.qty),n(acc),n(price),f(`K${r}*L${r}`,N,acc*price),n(dp,'0.##'),f(`M${r}*N${r}/100`,N,acc*price*dp/100),f(`M${r}-O${r}`,N,acc*price*(1-dp/100)),done?AP:canc?'لا':PEND,st])});
     // invoice-level amounts: from the supplier bill once QC accepted something, else estimated from the receipt itself
     const src=bill||Object.assign({lines:(g.lines||[]).map(l=>({qty:l.qty,price:l.price,discPct:l.discPct}))},g.billAdj||{}),nb=billNet(src),fl=bill?AP:PEND;
-    const adj=(t,amt,pay,note)=>{amt=Math.round((+amt||0)*100)/100;if(!amt)return;r++;gRows.push([t,...head,t,'','','','','','',n(amt),pay,note||''])};
+    const adj=(t,amt,pay,note)=>{amt=Math.round((+amt||0)*100)/100;if(!amt)return;r++;gRows.push([t,...head,t,'','','','','','','',n(amt),pay,note||''])};
     adj('خصم على الفاتورة',-nb.discountAmt,fl,nb.pct?`${num(nb.pct,2)}%`:'');adj('مصروف توصيل',nb.delivery,fl);adj('ضريبة',nb.taxAmt,fl,nb.taxPct?`${num(nb.taxPct,2)}%`:'');adj('مصروف تعتيق',nb.loading,'لا','للعمال، مش على حساب المورد');
   });
   // supplier returns, negative; only returns from stock reduce what's owed (QC rejects / cancelled-before-QC were never billed)
   D.rr.forEach(x=>(x.lines||[]).forEach(l=>{r++;const q=-(+l.qty||0),pr=+l.price||0;
-    gRows.push(['مرتجع لمورد',x.no,x.date,supName(x.supplierId),'',x.paperNo||'',x.grnNo||'',itemName(l.itemId),n(q),n(q),n(pr),f(`J${r}*K${r}`,N,q*pr),'','',f(`L${r}`,N,q*pr),l.src==='stock'?AP:'لا',(l.src==='rejected'?'مرفوض في الفحص، مش في الفاتورة':l.src==='pending'?'اتلغى قبل الفحص، مش في الفاتورة':'من المخزون')+(x.creditNo?' · إشعار خصم '+x.creditNo:'')])}));
-  const nG=sheet('الاستلام',['النوع','الإذن','التاريخ','المورد','أمر الشراء','رقم السند','إذن المورد','الصنف / البيان','الكمية المستلمة','الكمية المقبولة','سعر الوحدة','القيمة','خصم %','خصم الصنف','الصافي','على حساب المورد','الفحص / ملاحظة'],gRows,[14,16,11,22,14,10,12,28,11,11,11,13,8,11,13,14,26]);
+    gRows.push(['مرتجع لمورد',x.no,x.date,supName(x.supplierId),'',x.paperNo||'',x.grnNo||'',itemName(l.itemId),whOfItem(l.itemId),n(q),n(q),n(pr),f(`K${r}*L${r}`,N,q*pr),'','',f(`M${r}`,N,q*pr),l.src==='stock'?AP:'لا',(l.src==='rejected'?'مرفوض في الفحص، مش في الفاتورة':l.src==='pending'?'اتلغى قبل الفحص، مش في الفاتورة':'من المخزون')+(x.creditNo?' · إشعار خصم '+x.creditNo:'')])}));
+  const nG=sheet('الاستلام',['النوع','الإذن','التاريخ','المورد','أمر الشراء','رقم السند','إذن المورد','الصنف / البيان','المخزن','الكمية المستلمة','الكمية المقبولة','سعر الوحدة','القيمة','خصم %','خصم الصنف','الصافي','على حساب المورد','الفحص / ملاحظة'],gRows,[14,16,11,22,14,10,12,28,18,11,11,11,13,8,11,13,14,26]);
   // per-supplier account for the period, every figure a SUMIFS over the ledger above, plus the supplier's live balance
   const GL=k=>`'الاستلام'!$${k}$2:$${k}$${last(nG)}`,sups=[...new Set(gRows.map(x=>x[3]).filter(Boolean))].sort();
-  const sumifs=(row,type,pay)=>`SUMIFS(${GL('O')},${GL('D')},$A${row}${type?`,${GL('A')},"${type}"`:''}${pay?`,${GL('P')},"${pay}"`:''})`;
-  const vOf=(s,type,pay)=>sum(gRows.filter(x=>x[3]===s&&(!type||x[0]===type)&&(!pay||x[15]===pay)),x=>x[14].v);
+  const sumifs=(row,type,pay)=>`SUMIFS(${GL('P')},${GL('D')},$A${row}${type?`,${GL('A')},"${type}"`:''}${pay?`,${GL('Q')},"${pay}"`:''})`;
+  const vOf=(s,type,pay)=>sum(gRows.filter(x=>x[3]===s&&(!type||x[0]===type)&&(!pay||x[16]===pay)),x=>x[15].v);
   r=1;const aRows=sups.map(s=>{r++;const sp=S.suppliers.find(x=>x.name===s);return[s,
     f(sumifs(r,'صنف',AP),N,vOf(s,'صنف',AP)),f(sumifs(r,'خصم على الفاتورة',AP),N,vOf(s,'خصم على الفاتورة',AP)),f(sumifs(r,'مصروف توصيل',AP),N,vOf(s,'مصروف توصيل',AP)),f(sumifs(r,'ضريبة',AP),N,vOf(s,'ضريبة',AP)),f(sumifs(r,'مرتجع لمورد',AP),N,vOf(s,'مرتجع لمورد',AP)),
     f(`SUM(B${r}:F${r})`,N,vOf(s,null,AP)),f(sumifs(r,null,PEND),N,vOf(s,null,PEND)),f(sumifs(r,'مصروف تعتيق',null),N,vOf(s,'مصروف تعتيق',null)),n(sp?supplierDue(sp.id):0)]});
@@ -3817,18 +3818,18 @@ function buildWorkbook(X,D){
   r=1;const qRows=D.ins.map(x=>{r++;return[x.no,x.inspectedAt,supName(x.supplierId),itemName(x.itemId),x.lot,n(x.qty),n(x.accepted),n(x.rejected),f(`IF(F${r}=0,0,G${r}/F${r})`,P,x.qty?x.accepted/x.qty:0),QC_D[x.decision]?QC_D[x.decision][0]:'',x.ncr||'']});
   const nQ=sheet('الجودة',['رقم الفحص','التاريخ','المورد','الصنف','اللوط','الكمية','المقبول','المرفوض','نسبة القبول','القرار','NCR'],qRows,[16,11,24,30,14,10,10,10,12,12,16]);
   r=1;const iRows=[];let brSale=0,brCost=0;D.iss.forEach(s=>{const br=isBranchIssue(s);(s.lines||[]).forEach(l=>{r++;const p=linePrice(l);if(br){brSale+=l.qty*p;brCost+=l.qty*l.cost}
-    iRows.push(['صرف',s.no,s.date,s.dept,s.wo||'',itemName(l.itemId),n(l.qty),n(l.cost),f(`G${r}*H${r}`,N,l.qty*l.cost),n(l.returned||0),uLabel(s.createdBy),...(br?[n(p),f(`G${r}*L${r}`,N,l.qty*p),f(`M${r}-I${r}`,N,l.qty*(p-l.cost))]:['','',''])])})});
+    iRows.push(['صرف',s.no,s.date,s.dept,s.wo||'',itemName(l.itemId),whOfItem(l.itemId),n(l.qty),n(l.cost),f(`H${r}*I${r}`,N,l.qty*l.cost),n(l.returned||0),uLabel(s.createdBy),...(br?[n(p),f(`H${r}*M${r}`,N,l.qty*p),f(`N${r}-J${r}`,N,l.qty*(p-l.cost))]:['','',''])])})});
   // returns of issued goods that actually came back to stock (condition==='good') undo the original issue, so
   // they go into the same ledger as negative rows, same treatment rreturns already get in "الاستلام" above -
   // every SUM/SUMIFS over this sheet (the summary's "تكلفة الصرف" included) comes out net automatically.
   // damaged returns never touched stock (no movement is recorded for them either) so they're left out here -
   // they stay visible only in the "المرتجعات" sheet below, as a write-off note rather than a true reversal.
   D.ir.filter(x=>x.condition==='good').forEach(x=>{const br=deptKind(x.dept)==='branch';(x.lines||[]).forEach(l=>{r++;const q=-(+l.qty||0),p=l.price!=null?+l.price:0;if(br&&l.price!=null){brSale+=q*p;brCost+=q*l.cost}
-    iRows.push(['مرتجع صرف',x.no,x.date,x.dept||'',x.issueNo||'',itemName(l.itemId),n(q),n(l.cost),f(`G${r}*H${r}`,N,q*l.cost),'',uLabel(x.createdBy),...(br&&l.price!=null?[n(p),f(`G${r}*L${r}`,N,q*p),f(`M${r}-I${r}`,N,q*(p-l.cost))]:['','',''])])})});
-  const nI=sheet('الصرف',['النوع','إذن الصرف','التاريخ','الجهة','أمر التشغيل','الصنف','الكمية','تكلفة الوحدة','القيمة','المرتجع','بواسطة','سعر البيع (فروع)','القيمة بسعر البيع','الهامش'],iRows,[14,16,11,16,14,30,10,12,14,10,16,14,16,14]);
-  r=1;const rRows=[];D.rr.forEach(x=>(x.lines||[]).forEach(l=>{r++;rRows.push(['مرتجع لمورد',x.no,x.date,supName(x.supplierId),itemName(l.itemId),n(l.qty),n(l.price),f(`F${r}*G${r}`,N,l.qty*l.price),(l.src==='rejected'?'مرفوض في الفحص':'من المخزون')+(x.creditNo?' · إشعار '+x.creditNo:'')])}));
-  D.ir.forEach(x=>(x.lines||[]).forEach(l=>{r++;rRows.push(['مرتجع صرف',x.no,x.date,x.dept||'',itemName(l.itemId),n(l.qty),n(l.cost),f(`F${r}*G${r}`,N,l.qty*l.cost),x.condition==='good'?'سليم: رجع المخزون':'تالف'])}));
-  const nR=sheet('المرتجعات',['النوع','الرقم','التاريخ','الطرف','الصنف','الكمية','قيمة الوحدة','القيمة','ملاحظة'],rRows,[14,16,11,24,30,10,12,14,28]);
+    iRows.push(['مرتجع صرف',x.no,x.date,x.dept||'',x.issueNo||'',itemName(l.itemId),whOfItem(l.itemId),n(q),n(l.cost),f(`H${r}*I${r}`,N,q*l.cost),'',uLabel(x.createdBy),...(br&&l.price!=null?[n(p),f(`H${r}*M${r}`,N,q*p),f(`N${r}-J${r}`,N,q*(p-l.cost))]:['','',''])])})});
+  const nI=sheet('الصرف',['النوع','إذن الصرف','التاريخ','الجهة','أمر التشغيل','الصنف','المخزن','الكمية','تكلفة الوحدة','القيمة','المرتجع','بواسطة','سعر البيع (فروع)','القيمة بسعر البيع','الهامش'],iRows,[14,16,11,16,14,30,18,10,12,14,10,16,14,16,14]);
+  r=1;const rRows=[];D.rr.forEach(x=>(x.lines||[]).forEach(l=>{r++;rRows.push(['مرتجع لمورد',x.no,x.date,supName(x.supplierId),itemName(l.itemId),whOfItem(l.itemId),n(l.qty),n(l.price),f(`G${r}*H${r}`,N,l.qty*l.price),(l.src==='rejected'?'مرفوض في الفحص':'من المخزون')+(x.creditNo?' · إشعار '+x.creditNo:'')])}));
+  D.ir.forEach(x=>(x.lines||[]).forEach(l=>{r++;rRows.push(['مرتجع صرف',x.no,x.date,x.dept||'',itemName(l.itemId),whOfItem(l.itemId),n(l.qty),n(l.cost),f(`G${r}*H${r}`,N,l.qty*l.cost),x.condition==='good'?'سليم: رجع المخزون':'تالف'])}));
+  const nR=sheet('المرتجعات',['النوع','الرقم','التاريخ','الطرف','الصنف','المخزن','الكمية','قيمة الوحدة','القيمة','ملاحظة'],rRows,[14,16,11,24,30,18,10,12,14,28]);
   r=1;const sRows=[...S.items].sort((a,b)=>(a.sku||'').localeCompare(b.sku||'')).map(i=>{r++;return[i.sku||'',i.name,whLabel(i.location),ITEM_T[i.type]||'',i.unit||'',n(i.onHand),n(i.cost),f(`F${r}*G${r}`,N,(+i.onHand||0)*(+i.cost||0)),n(i.reorder),n(i.safety),{t:'s',v:(+i.onHand||0)<=0?'نفد':(+i.onHand||0)<=(+i.safety||0)?'تحت مخزون الأمان':(+i.onHand||0)<=(+i.reorder||0)?'وصل حد الطلب':'كافي',f:`IF(F${r}<=0,"نفد",IF(F${r}<=J${r},"تحت مخزون الأمان",IF(F${r}<=I${r},"وصل حد الطلب","كافي")))`},+i.price?n(i.price):'']});
   const nS=sheet('المخزون',['الكود','الصنف','المخزن','النوع','الوحدة','الرصيد','تكلفة الوحدة','القيمة','حد إعادة الطلب','مخزون الأمان','الحالة','سعر البيع للفروع'],sRows,[12,32,18,12,8,12,12,14,14,12,18,14]);
   sheet('الموردين',['المورد','حجم التعامل','لوطات مفحوصة','نسبة القبول','الالتزام بالمواعيد','مرتجعات'],D.sup.map(x=>[x.s.name,n(x.spend),n(x.lots,'0'),x.quality==null?'':n(x.quality/100,P),x.onTime==null?'':n(x.onTime/100,P),n(x.ret)]),[28,16,14,14,16,14]);
@@ -3839,17 +3840,17 @@ function buildWorkbook(X,D){
   const sum_=(s,c,k,v)=>f(`SUM(${q(s)}!${c}2:${c}${last(k)})`,N,v);
   const linesVal=(arr,key)=>sum(arr,x=>sum(x.lines||[],l=>l.qty*l[key]));
   const summary=[['تقرير الإدارة',D.R[2]],['من',D.R[0]],['لـ',D.R[1]],['اتعمل في',fmtTs(Date.now())],[],
-    ['قيمة أوامر الشراء',sum_('أوامر الشراء','H',nPo,linesVal(D.pos,'price'))],['عدد أوامر الشراء',n(D.pos.length,'0')],
+    ['قيمة أوامر الشراء',sum_('أوامر الشراء','I',nPo,linesVal(D.pos,'price'))],['عدد أوامر الشراء',n(D.pos.length,'0')],
     ['التوفير من مقارنة العروض',n(D.savTotal)],
-    ['قيمة الأصناف المستلمة (قبل أي خصم)',f(`SUMIF('الاستلام'!A2:A${last(nG)},"صنف",'الاستلام'!L2:L${last(nG)})`,N,sum(gRows.filter(x=>x[0]==='صنف'),x=>x[11].v))],
-    ['صافي المستحق للموردين عن الفترة',f(`SUMIF('الاستلام'!P2:P${last(nG)},"${AP}",'الاستلام'!O2:O${last(nG)})`,N,sum(gRows.filter(x=>x[15]===AP),x=>x[14].v))],
-    ['منتظر فحص (مش مستحق لسه)',f(`SUMIF('الاستلام'!P2:P${last(nG)},"${PEND}",'الاستلام'!O2:O${last(nG)})`,N,sum(gRows.filter(x=>x[15]===PEND),x=>x[14].v))],
-    ['مصروف تعتيق (للعمال)',f(`SUMIF('الاستلام'!A2:A${last(nG)},"مصروف تعتيق",'الاستلام'!O2:O${last(nG)})`,N,sum(gRows.filter(x=>x[0]==='مصروف تعتيق'),x=>x[14].v))],
+    ['قيمة الأصناف المستلمة (قبل أي خصم)',f(`SUMIF('الاستلام'!A2:A${last(nG)},"صنف",'الاستلام'!M2:M${last(nG)})`,N,sum(gRows.filter(x=>x[0]==='صنف'),x=>x[12].v))],
+    ['صافي المستحق للموردين عن الفترة',f(`SUMIF('الاستلام'!Q2:Q${last(nG)},"${AP}",'الاستلام'!P2:P${last(nG)})`,N,sum(gRows.filter(x=>x[16]===AP),x=>x[15].v))],
+    ['منتظر فحص (مش مستحق لسه)',f(`SUMIF('الاستلام'!Q2:Q${last(nG)},"${PEND}",'الاستلام'!P2:P${last(nG)})`,N,sum(gRows.filter(x=>x[16]===PEND),x=>x[15].v))],
+    ['مصروف تعتيق (للعمال)',f(`SUMIF('الاستلام'!A2:A${last(nG)},"مصروف تعتيق",'الاستلام'!P2:P${last(nG)})`,N,sum(gRows.filter(x=>x[0]==='مصروف تعتيق'),x=>x[15].v))],
     ['نسبة قبول الجودة',f(`IFERROR(SUM(${q('الجودة')}!G2:G${last(nQ)})/SUM(${q('الجودة')}!F2:F${last(nQ)}),0)`,P,D.insQ?D.insA/D.insQ:0)],
-    ['تكلفة الصرف (صافي بعد مرتجعات الصرف السليمة)',sum_('الصرف','I',nI,linesVal(D.iss,'cost')-linesVal(D.ir.filter(x=>x.condition==='good'),'cost'))],
-    ['تسليم الفروع بسعر البيع',sum_('الصرف','M',nI,brSale)],['هامش تسليم الفروع',sum_('الصرف','N',nI,brSale-brCost)],
-    ['مرتجعات لموردين',f(`SUMIF(${q('المرتجعات')}!A2:A${last(nR)},"مرتجع لمورد",${q('المرتجعات')}!H2:H${last(nR)})`,N,linesVal(D.rr,'price'))],
-    ['مرتجعات صرف',f(`SUMIF(${q('المرتجعات')}!A2:A${last(nR)},"مرتجع صرف",${q('المرتجعات')}!H2:H${last(nR)})`,N,linesVal(D.ir,'cost'))],
+    ['تكلفة الصرف (صافي بعد مرتجعات الصرف السليمة)',sum_('الصرف','J',nI,linesVal(D.iss,'cost')-linesVal(D.ir.filter(x=>x.condition==='good'),'cost'))],
+    ['تسليم الفروع بسعر البيع',sum_('الصرف','N',nI,brSale)],['هامش تسليم الفروع',sum_('الصرف','O',nI,brSale-brCost)],
+    ['مرتجعات لموردين',f(`SUMIF(${q('المرتجعات')}!A2:A${last(nR)},"مرتجع لمورد",${q('المرتجعات')}!I2:I${last(nR)})`,N,linesVal(D.rr,'price'))],
+    ['مرتجعات صرف',f(`SUMIF(${q('المرتجعات')}!A2:A${last(nR)},"مرتجع صرف",${q('المرتجعات')}!I2:I${last(nR)})`,N,linesVal(D.ir,'cost'))],
     ['قيمة المخزون الحالية',sum_('المخزون','H',nS,D.invVal)],
     ['أصناف محتاجة توريد',f(`COUNTIF(${q('المخزون')}!K2:K${last(nS)},"<>كافي")-COUNTBLANK(${q('المخزون')}!K2:K${last(nS)})`,'0',D.low.length)],
     ['أوامر بانتظار الاعتماد',n(D.pendAppr.length,'0')],['أوامر متأخرة',n(D.overdue.length,'0')]];
