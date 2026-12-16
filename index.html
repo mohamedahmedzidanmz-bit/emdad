@@ -1344,13 +1344,33 @@ function poPdfHtml(p){
   <p class="foot">المستند ده للكميات بس، من غير أسعار.</p>
   </body></html>`;
 }
+// follow-up copy for the supplier: how much of the order arrived so far and what's still due, no price/value anywhere
+// (same no-money convention as poPdfHtml above) - for chasing partial/late deliveries, not the initial order itself
+function poFollowupPdfHtml(p){
+  const c=cfg();
+  const rows=(p.lines||[]).map((x,i)=>{const rec=+x.received||0,rem=Math.max(0,+x.qty-rec),pr=x.qty?Math.min(100,rec/x.qty*100):0;
+    return`<tr><td>${i+1}</td><td>${esc(itemName(x.itemId))}</td><td>${esc(itemUnit(x.itemId))}</td><td>${num(x.qty,2)}</td><td>${num(rec,2)}</td><td>${num(rem,2)}</td><td>${num(pr)}%</td></tr>`}).join('');
+  return`<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>متابعة أمر شراء ${esc(p.no)}</title><style>
+  body{font-family:Tahoma,'Segoe UI',Arial,sans-serif;padding:28px;color:#222}
+  h1{font-size:20px;margin:0 0 2px}.sub{color:#666;margin:0 0 18px;font-size:13px}
+  .kv{display:flex;gap:28px;margin-bottom:14px;font-size:14px;flex-wrap:wrap}.kv small{display:block;color:#888;font-size:11px}.kv b{display:block;margin-top:2px}
+  table{width:100%;border-collapse:collapse}th,td{border:1px solid #ccc;padding:8px 10px;text-align:right;font-size:13px}th{background:#f3f0f5}
+  .foot{margin-top:24px;font-size:12px;color:#888}
+  @media print{body{padding:0}}
+  </style></head><body>
+  <h1>متابعة أمر شراء ${esc(p.no)}</h1><p class="sub">${esc(c.company||'')}</p>
+  <div class="kv"><div><small>المورد</small><b>${esc(supName(p.supplierId))}</b></div><div><small>تاريخ الأمر</small><b>${esc(p.date||'')}</b></div><div><small>التسليم المتوقع</small><b>${esc(p.expected||'')}</b></div></div>
+  <table><thead><tr><th>#</th><th>الصنف</th><th>الوحدة</th><th>مطلوب</th><th>مستلم</th><th>الباقي</th><th>نسبة الإنجاز</th></tr></thead><tbody>${rows}</tbody></table>
+  <p class="foot">تقرير متابعة كميات بس، من غير أسعار ولا قيم.</p>
+  </body></html>`;
+}
 function openPo(id){
   const p=byId('pos',id);if(!p)return;const st=poStatus(p),[l,t]=PO_ST[st];const L=p.lines||[];
   const ovVal=sum(L,x=>x.qty*x.price),ovRecVal=sum(L,x=>Math.min(+x.received||0,+x.qty)*x.price),ovPr=ovVal?Math.min(100,ovRecVal/ovVal*100):0;
   const canRecv=['sent','partial'].includes(st);
   const appr=needsApproval(poValue(p))||p.approvedBy||['pending','approved','rejected'].includes(st);
   const steps=[['draft','مسودة'],...(appr?[['appr',st==='rejected'?'مرفوض':(st==='approved'||p.approvedBy)?'معتمد':'الاعتماد']]:[]),['sent','مُرسل للمورد'],['partial','استلام جزئي'],['received','مستلم']];
-  const btns=`${canRecv?`<button class="btn pri" data-a="receive" data-id="${id}">استلام بضاعة</button>`:''}${['draft','approved'].includes(st)?`<button class="btn pri" data-a="sendPo" data-id="${id}">${st==='draft'&&needsApproval(poValue(p))&&!canEditMod('approve')?'ابعت للاعتماد':'اتبعت للمورد'}</button>`:''}${st==='partial'?`<button class="btn" data-a="poClose" data-id="${id}">اقفل الأمر (باقيه مش جاي)</button>`:''}${st!=='cancelled'?`<button class="btn" data-a="poPdf" data-id="${id}">PDF للمورد (واتساب)</button>`:''}${!(p.receipts||[]).length&&!['cancelled','received'].includes(st)?`<button class="btn" data-a="editPo" data-id="${id}">${st==='rejected'?'عدّل وابعت تاني':'تعديل'}</button>`:''}${['draft','pending','approved','rejected','sent'].includes(st)&&!(p.receipts||[]).length?`<button class="btn danger" data-a="cancelPo" data-id="${id}">إلغاء الأمر</button>`:''}`;
+  const btns=`${canRecv?`<button class="btn pri" data-a="receive" data-id="${id}">استلام بضاعة</button>`:''}${['draft','approved'].includes(st)?`<button class="btn pri" data-a="sendPo" data-id="${id}">${st==='draft'&&needsApproval(poValue(p))&&!canEditMod('approve')?'ابعت للاعتماد':'اتبعت للمورد'}</button>`:''}${st==='partial'?`<button class="btn" data-a="poClose" data-id="${id}">اقفل الأمر (باقيه مش جاي)</button>`:''}${st!=='cancelled'?`<button class="btn" data-a="poPdf" data-id="${id}">PDF للمورد (واتساب)</button>`:''}${['sent','partial','received','closed'].includes(st)?`<button class="btn" data-a="poFollowupPdf" data-id="${id}">تقرير متابعة للمورد (PDF)</button>`:''}${!(p.receipts||[]).length&&!['cancelled','received'].includes(st)?`<button class="btn" data-a="editPo" data-id="${id}">${st==='rejected'?'عدّل وابعت تاني':'تعديل'}</button>`:''}${['draft','pending','approved','rejected','sent'].includes(st)&&!(p.receipts||[]).length?`<button class="btn danger" data-a="cancelPo" data-id="${id}">إلغاء الأمر</button>`:''}`;
   const rq=p.rfqId&&byId('rfqs',p.rfqId);
   openDrawer(`أمر شراء ${p.no}`,statusbar(steps,PO_STAGE[st],btns)+(st==='cancelled'?ribbon('ملغي','bad'):st==='received'?ribbon('مستلم','ok'):st==='closed'?ribbon('مقفول باستلام جزئي — الباقي معتبر مش جاي','warn'):'')+smartRow([sb('inventory','أذون استلام',S.grns.filter(g=>g.poId===id).length,'grn',p.no),sb('quality','فحوصات',S.inspections.filter(x=>x.poId===id).length),...(rq?[`<button data-a="openRfq" data-id="${rq.id}">${svg(IC.doc)}<span><b>${esc(rq.no)}</b>طلب عرض السعر</span></button>`]:[])])+`<div class="kv"><div><small>المورد</small><b>${esc(supName(p.supplierId))}</b></div><div><small>القيمة</small><b>${money(poValue(p))}</b></div><div><small>تاريخ الأمر</small><b>${p.date||'—'}</b></div><div><small>التسليم المتوقع</small><b>${p.expected||'—'}</b></div><div><small>الحالة</small><b>${chip(l,t)}</b></div><div><small>طلبه</small><b>${whoH(p.createdBy)}</b></div><div><small>نسبة الإنجاز الكلية</small><b class="code">${num(ovPr)}%</b><div class="meter"><i style="width:${ovPr}%"></i></div></div></div>
   <div class="panel">${tbl(['الصنف',['مطلوب','num'],['وحدة شراء المورد','num'],['مستلم','num'],['الباقي','num'],['نسبة الإنجاز','num'],['سعر الوحدة','num'],['الإجمالي','num']],L.map(x=>{const rec=+x.received||0,rem=Math.max(0,+x.qty-rec),pr=x.qty?Math.min(100,rec/x.qty*100):0;return`<tr><td>${esc(itemName(x.itemId))}</td><td class="num">${num(x.qty,2)} ${esc(itemUnit(x.itemId))}</td><td class="num sub">${esc(puText(byId('items',x.itemId),x.qty))}</td><td class="num">${num(rec,2)}</td><td class="num">${num(rem,2)}</td><td class="num" style="min-width:110px"><span class="code">${num(pr)}%</span><div class="meter"><i style="width:${pr}%"></i></div></td><td class="num">${price2(x.price)}</td><td class="num">${money(x.qty*x.price)}</td></tr>`}),'—')}</div>
@@ -4100,6 +4120,9 @@ const ACT={
   // supplier so they can attach that saved file to the chat themselves; the two steps can't be merged into one
   poPdf:d=>{const p=byId('pos',d.id);if(!p)return;const w=window.open('','_blank');if(!w){toast('المتصفح منع فتح نافذة جديدة، سمحله وجرب تاني','bad');return}
     w.document.write(poPdfHtml(p));w.document.close();setTimeout(()=>{try{w.focus();w.print()}catch(e){}},300);
+  },
+  poFollowupPdf:d=>{const p=byId('pos',d.id);if(!p)return;const w=window.open('','_blank');if(!w){toast('المتصفح منع فتح نافذة جديدة، سمحله وجرب تاني','bad');return}
+    w.document.write(poFollowupPdfHtml(p));w.document.close();setTimeout(()=>{try{w.focus();w.print()}catch(e){}},300);
     const s=byId('suppliers',p.supplierId),msg=`السلام عليكم${s&&s.contact?' '+s.contact:''}،\nأمر شراء ${p.no} - الكميات مرفقة PDF.\nياريت تأكيد الاستلام.`;
     // a group invite link can only be opened (to join/view), not pre-filled with text like a 1:1 wa.me chat -
     // so the message goes to the clipboard instead, ready to paste once the group chat is open
@@ -4155,7 +4178,7 @@ const ACT={
 function arm(b,fn){if(b.dataset.armed){delete b.dataset.armed;fn();return}const t=b.textContent;b.dataset.armed='1';b.textContent='اضغط تاني للتأكيد';setTimeout(()=>{if(b.isConnected&&b.dataset.armed){delete b.dataset.armed;b.textContent=t}},3500)}
 // action -> module it belongs to; ':view' opens a record (read allowed if the module is visible)
 const ACT_MOD={jrnNew:'payments',toggleItem:'inv',dupVariant:'inv',roNew:'approve',roApply:'approve',roReject:'approve',addSupplier:'suppliers',editSupplier:'suppliers:view',autoCodeSup:'suppliers',xlImportSup:'suppliers',xlImportItems:'inv',addWh:'wh',editWh:'wh:view',seedWh:'wh',addDept:'dept',editDept:'dept:view',seedDept:'dept',addItem:'inv',editItem:'inv:view',move:'inv',addRfq:'rfqs',rfqFromItem:'rfqs',openRfq:'rfqs:view',award:'rfqs',setFx:'rfqs',delQuote:'rfqs',cancelRfq:'rfqs',paste:'rfqs',invite:'rfqs',copyInvite:'rfqs',
-  addPo:'pos',openPo:'pos:view',editPo:'pos',sendPo:'pos',poPdf:'pos',cancelPo:'pos',poClose:'pos',approvePo:'approve',rejectPo:'approve',receive:'grn',grnNew:'grn',openGrn:'grn:view',inspect:'qa',issueNew:'issue',issueBranch:'issue',openIssue:'issue:view',voidIssue:'issue',voidGrn:'grn',cancelIssue:'approve',cancelGrn:'approve',issueRedo:'issue',issueEdit:'issue',grnEdit:'grn',rvClose:'approve',rvExport:'approve',editSale:'sales:view',
+  addPo:'pos',openPo:'pos:view',editPo:'pos',sendPo:'pos',poPdf:'pos',poFollowupPdf:'pos',cancelPo:'pos',poClose:'pos',approvePo:'approve',rejectPo:'approve',receive:'grn',grnNew:'grn',openGrn:'grn:view',inspect:'qa',issueNew:'issue',issueBranch:'issue',openIssue:'issue:view',voidIssue:'issue',voidGrn:'grn',cancelIssue:'approve',cancelGrn:'approve',issueRedo:'issue',issueEdit:'issue',grnEdit:'grn',rvClose:'approve',rvExport:'approve',editSale:'sales:view',
   iretNew:'iret',openIret:'iret:view',rretNew:'rret',openRret:'rret:view',custodyNew:'custody',openCustody:'custody:view',custodySettle:'custody',custodyEmp:'custody',addShip:'ship',editShip:'ship',shipNext:'ship',openShip:'ship:view',settings:'admin',clearSample:'admin',wipeDemo:'admin',toggleMaintenance:'admin',setRole:'admin',delRole:'admin',addRole:'admin',dismissReq:'admin',approveDevice:'admin',exportXlsx:'reports',copyReport:'reports:view',openLedger:'inv:view',exportLedger:'reports',addCount:'count',openCount:'count:view',saveCount:'count',postCount:'count',cancelCount:'count',exportCountXlsx:'count:view',applyRevalPct:'reval',postReval:'reval',openReval:'reval:view',exportRevalXlsx:'reval:view',openBill:'bills:view',paySupplier:'payments',editPayment:'payments',cancelPayment:'payments',advancePayment:'payments',openPayment:'payments:view',openSupplierLedger:'bills:view',openingBalance:'bills',delOpening:'bills',delOpeningBatch:'bills',exportOpeningXlsx:'bills',exportPjrn:'bills:view'};
 const COL_MOD={suppliers:'suppliers',items:'inv',pos:'pos',shipments:'ship',warehouses:'wh',depts:'dept'};
 const actAllowed=(name,d)=>{let spec=name==='del'?COL_MOD[d.col]:ACT_MOD[name];if(!spec)return true;const[m,v]=spec.split(':');return v==='view'?(canSee(m)||canEditMod(m)):canEditMod(m)};
