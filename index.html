@@ -2052,7 +2052,7 @@ async function rvExport(m){
   const X=await loadXLSX(),wb=X.utils.book_new();wb.Workbook={Views:[{RTL:true}]};
   const N='#,##0.00',rows=[];let r=1;
   docs.sort((a,b)=>String(a.x.date).localeCompare(String(b.x.date))).forEach(({col,x})=>(x.lines||[]).forEach(l=>{r++;const u=col==='grns'||col==='rreturns'?(+l.price||0):(+l.cost||0);
-    rows.push([RV_T[col],x.no,x.date,rvPaper(col,x),rvParty(col,x),(byId('items',l.itemId)||{}).sku||'',itemName(l.itemId),{t:'n',v:+l.qty||0,z:N},itemUnit(l.itemId),{t:'n',v:u,z:N},{t:'n',f:`H${r}*J${r}`,v:Math.round((+l.qty||0)*u*100)/100,z:N},uLabel(x.postedBy),fmtTs(x.postedAt)])}));
+    rows.push([RV_T[col],x.no,x.date,rvPaper(col,x),rvParty(col,x),xlsxCode((byId('items',l.itemId)||{}).sku),itemName(l.itemId),{t:'n',v:+l.qty||0,z:N},itemUnit(l.itemId),{t:'n',v:u,z:N},{t:'n',f:`H${r}*J${r}`,v:Math.round((+l.qty||0)*u*100)/100,z:N},uLabel(x.postedBy),fmtTs(x.postedAt)])}));
   const ws=X.utils.aoa_to_sheet([['النوع','رقم الإذن','التاريخ','رقم السند','الجهة / المورد','كود الصنف','الصنف','الكمية','الوحدة','سعر/تكلفة الوحدة','القيمة','اترحّل بواسطة','وقت الترحيل'],...rows]);
   ws['!cols']=[12,16,11,12,22,10,30,10,8,14,14,16,16].map(w=>({wch:w}));X.utils.book_append_sheet(wb,ws,'الأذون المرحّلة');
   const last=Math.max(2,r),types=Object.values(RV_T);
@@ -3801,7 +3801,7 @@ function buildWorkbook(X,D){
   const sheet=(name,head,rows,widths)=>{const ws=X.utils.aoa_to_sheet([head,...rows]);ws['!cols']=widths.map(w=>({wch:w}));X.utils.book_append_sheet(wb,ws,name);return rows.length};
   const last=k=>Math.max(2,k+1);
   const whOfItem=itemId=>whLabel((byId('items',itemId)||{}).location);
-  const codeOfItem=itemId=>(byId('items',itemId)||{}).sku||'';
+  const codeOfItem=itemId=>xlsxCode((byId('items',itemId)||{}).sku);
   const catOfItem=itemId=>(byId('items',itemId)||{}).category||'';
   let r=1;const poRows=[];D.pos.forEach(p=>(p.lines||[]).forEach(l=>{r++;poRows.push([p.no,p.date,supName(p.supplierId),PO_ST[poStatus(p)][0],itemName(l.itemId),whOfItem(l.itemId),n(l.qty),n(l.price),f(`G${r}*H${r}`,N,l.qty*l.price),n(l.received||0),uLabel(p.createdBy)])}));
   const nPo=sheet('أوامر الشراء',['رقم الأمر','التاريخ','المورد','الحالة','الصنف','المخزن','الكمية','سعر الوحدة','الإجمالي','المستلم','بواسطة'],poRows,[16,11,24,16,30,18,10,12,14,10,16]);
@@ -3851,11 +3851,11 @@ function buildWorkbook(X,D){
   r=1;const rRows=[];D.rr.forEach(x=>(x.lines||[]).forEach(l=>{r++;rRows.push(['مرتجع لمورد',x.no,x.date,supName(x.supplierId),itemName(l.itemId),whOfItem(l.itemId),n(l.qty),n(l.price),f(`G${r}*H${r}`,N,l.qty*l.price),(l.src==='rejected'?'مرفوض في الفحص':'من المخزون')+(x.creditNo?' · إشعار '+x.creditNo:'')])}));
   D.ir.forEach(x=>(x.lines||[]).forEach(l=>{r++;rRows.push(['مرتجع صرف',x.no,x.date,x.dept||'',itemName(l.itemId),whOfItem(l.itemId),n(l.qty),n(l.cost),f(`G${r}*H${r}`,N,l.qty*l.cost),x.condition==='good'?'سليم: رجع المخزون':'تالف'])}));
   const nR=sheet('المرتجعات',['النوع','الرقم','التاريخ','الطرف','الصنف','المخزن','الكمية','قيمة الوحدة','القيمة','ملاحظة'],rRows,[14,16,11,24,30,18,10,12,14,28]);
-  r=1;const sRows=[...S.items].sort((a,b)=>(a.sku||'').localeCompare(b.sku||'')).map(i=>{r++;return[i.sku||'',i.name,whLabel(i.location),ITEM_T[i.type]||'',i.unit||'',n(i.onHand),n(i.cost),f(`F${r}*G${r}`,N,(+i.onHand||0)*(+i.cost||0)),n(i.reorder),n(i.safety),{t:'s',v:(+i.onHand||0)<=0?'نفد':(+i.onHand||0)<=(+i.safety||0)?'تحت مخزون الأمان':(+i.onHand||0)<=(+i.reorder||0)?'وصل حد الطلب':'كافي',f:`IF(F${r}<=0,"نفد",IF(F${r}<=J${r},"تحت مخزون الأمان",IF(F${r}<=I${r},"وصل حد الطلب","كافي")))`},+i.price?n(i.price):'']});
+  r=1;const sRows=[...S.items].sort((a,b)=>(a.sku||'').localeCompare(b.sku||'')).map(i=>{r++;return[xlsxCode(i.sku),i.name,whLabel(i.location),ITEM_T[i.type]||'',i.unit||'',n(i.onHand),n(i.cost),f(`F${r}*G${r}`,N,(+i.onHand||0)*(+i.cost||0)),n(i.reorder),n(i.safety),{t:'s',v:(+i.onHand||0)<=0?'نفد':(+i.onHand||0)<=(+i.safety||0)?'تحت مخزون الأمان':(+i.onHand||0)<=(+i.reorder||0)?'وصل حد الطلب':'كافي',f:`IF(F${r}<=0,"نفد",IF(F${r}<=J${r},"تحت مخزون الأمان",IF(F${r}<=I${r},"وصل حد الطلب","كافي")))`},+i.price?n(i.price):'']});
   const nS=sheet('المخزون',['الكود','الصنف','المخزن','النوع','الوحدة','الرصيد','تكلفة الوحدة','القيمة','حد إعادة الطلب','مخزون الأمان','الحالة','سعر البيع للفروع'],sRows,[12,32,18,12,8,12,12,14,14,12,18,14]);
   sheet('الموردين',['المورد','حجم التعامل','لوطات مفحوصة','نسبة القبول','الالتزام بالمواعيد','مرتجعات'],D.sup.map(x=>[x.s.name,n(x.spend),n(x.lots,'0'),x.quality==null?'':n(x.quality/100,P),x.onTime==null?'':n(x.onTime/100,P),n(x.ret)]),[28,16,14,14,16,14]);
   const lastMove={};S.movements.forEach(m=>{if((m.ts||0)>(lastMove[m.itemId]||0))lastMove[m.itemId]=m.ts});
-  r=1;const stRows=[...S.items].filter(i=>(+i.onHand||0)>0).map(i=>{const lt=lastMove[i.id]||+i.createdAt||0,days=lt?Math.floor((Date.now()-lt)/86400000):'';return{i,lt,days}}).sort((a,b)=>(b.days===''?-1:b.days)-(a.days===''?-1:a.days)).map(({i,lt,days})=>{r++;return[i.sku||'',i.name,whLabel(i.location),ITEM_T[i.type]||'',n(i.onHand),n(i.cost),f(`E${r}*F${r}`,N,(+i.onHand||0)*(+i.cost||0)),lt?fmtTs(lt).slice(0,10):'مفيش حركة مسجلة',{t:'n',v:days===''?0:days,z:'0'},{t:'s',v:(days===''||days>=90)?'راكد':'نشط',f:`IF(OR(I${r}="",I${r}>=90),"راكد","نشط")`}]});
+  r=1;const stRows=[...S.items].filter(i=>(+i.onHand||0)>0).map(i=>{const lt=lastMove[i.id]||+i.createdAt||0,days=lt?Math.floor((Date.now()-lt)/86400000):'';return{i,lt,days}}).sort((a,b)=>(b.days===''?-1:b.days)-(a.days===''?-1:a.days)).map(({i,lt,days})=>{r++;return[xlsxCode(i.sku),i.name,whLabel(i.location),ITEM_T[i.type]||'',n(i.onHand),n(i.cost),f(`E${r}*F${r}`,N,(+i.onHand||0)*(+i.cost||0)),lt?fmtTs(lt).slice(0,10):'مفيش حركة مسجلة',{t:'n',v:days===''?0:days,z:'0'},{t:'s',v:(days===''||days>=90)?'راكد':'نشط',f:`IF(OR(I${r}="",I${r}>=90),"راكد","نشط")`}]});
   sheet('البضاعة الراكدة',['الكود','الصنف','المخزن','النوع','الرصيد','تكلفة الوحدة','القيمة','تاريخ آخر حركة','أيام من غير حركة','الحالة'],stRows,[12,32,18,12,10,12,14,16,16,10]);
   const q=s=>`'${s}'`;
   const sum_=(s,c,k,v)=>f(`SUM(${q(s)}!${c}2:${c}${last(k)})`,N,v);
