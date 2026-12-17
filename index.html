@@ -733,77 +733,6 @@ async function remove(col,id){S[col]=S[col].filter(x=>x.id!==id);schedule();if(m
 // opt.key makes the movement id stable (doc no + item + type): a retry after a dropped connection posts nothing twice.
 // opt.price (receipts) lets the server recompute the weighted-average cost under a row lock, opt.date = the document date.
 // Live mode posts through emdad_post_movement (one transaction: movement + onHand + cost, blocks negative stock on issues).
-// ===== حماية التكلفة =====
-// (1) فحص سعر الاستلام: السعر بيتقارن بآخر سعر استلام للصنف (أو متوسط التكلفة لو مفيش)
-// (2) إعادة حساب المتوسط المرجّح عند تصحيح سعر إذن استلام: بيعيد تشغيل حركات الصنف من وقت الاستلام بالسعر الصح،
-//     ويعيد تسعير أذونات الصرف اللي لسه ماترحّلتش، بدل ما الفرق يتوزع على الرصيد الحالي بس
-const effPrice=l=>(+(l&&l.price)||0)*(1-Math.min(100,+(l&&l.discPct)||0)/100);
-const PG_WARN=0.30,PG_BLOCK=3,RC_BLOCK=2;
-function refPrice(itemId,exceptGrn){
-  const ins=S.inspections.filter(x=>x.itemId===itemId&&x.status==='done'&&(+x.accepted||0)>0&&x.grn!==exceptGrn&&effPrice(x)>0).sort((a,b)=>(b.ts||0)-(a.ts||0))[0];
-  if(ins)return{p:effPrice(ins),src:'آخر سعر استلام ('+(ins.date||'')+')'};
-  const c=+(byId('items',itemId)||{}).cost||0;return c>0?{p:c,src:'متوسط التكلفة'}:null}
-// returns null when saving must stop, otherwise a list of {itemId,price,ref,reason} for prices that were accepted with a reason
-function priceGuard(lines,exceptGrn){
-  const hard=[],soft=[];
-  for(const l of lines){if(!l||l._rm)continue;const p=effPrice(l);if(!(p>0))continue;const r=refPrice(l.itemId,exceptGrn);if(!r)continue;const k=p/r.p;
-    const row={itemId:l.itemId,price:p,ref:r.p,src:r.src,k};if(k>PG_BLOCK||k<1/PG_BLOCK)hard.push(row);else if(Math.abs(k-1)>PG_WARN)soft.push(row)}
-  const txt=x=>`• ${itemName(x.itemId)}: ${money(x.price)} مقابل ${money(x.ref)} ${x.src} (${x.k>=1?'أعلى':'أقل'} ${num(Math.abs(x.k-1)*100,0)}%)`;
-  if(hard.length){
-    if(!canPost()){toast('السعر بعيد جدًا عن المعتاد، هل كتبت الإجمالي بدل سعر الوحدة؟ '+hard.map(x=>`${itemName(x.itemId)} ${money(x.price)} (المعتاد ${money(x.ref)})`).join('، ')+'. لو السعر صح فعلاً، المدير هو اللي يسجله','bad');return null}
-    const why=prompt(`السعر بعيد جدًا عن المعتاد (أكتر من ${PG_BLOCK} أضعاف):\n${hard.map(txt).join('\n')}\n\nهل كتبت الإجمالي بدل سعر الوحدة؟\nلو السعر صح فعلاً اكتب السبب عشان يتسجل:`);
-    if(!why||!why.trim())return null;hard.forEach(x=>x.reason=why.trim())}
-  if(soft.length){
-    const why=prompt(`السعر مختلف عن المعتاد بأكتر من ${num(PG_WARN*100,0)}%:\n${soft.map(txt).join('\n')}\n\nلو السعر صح اكتب السبب (زيادة سعر، عرض، صنف مختلف...):`);
-    if(!why||!why.trim()){toast('اتلغى الحفظ. راجع السعر أو اكتب السبب','bad');return null}soft.forEach(x=>x.reason=why.trim())}
-  return hard.concat(soft).map(x=>({itemId:x.itemId,price:x.price,ref:x.ref,reason:x.reason}))}
-// replays one item's moving-average cost over its movements from fromTs (same rule as emdad_post_movement).
-// ov.ins {insId:price} / ov.grn {'GRN-no|itemId':price} override prices that are about to be saved.
-// The starting cost is the cost recorded on the last issue before fromTs. ok:false = not enough data to be sure.
-function replayCost(itemId,fromTs,ov){
-  ov=ov||{};const insP=ov.ins||{},grnP=ov.grn||{};
-  const mv=S.movements.filter(m=>m.itemId===itemId).sort((a,b)=>(a.ts||0)-(b.ts||0));
-  const i0=mv.findIndex(m=>(m.ts||0)>=fromTs);if(i0<0)return{ok:false,why:'مفيش حركات للصنف من تاريخ الاستلام'};
-  const issueDoc=ref=>byId('issues',ref)||S.issues.find(x=>x.no===ref);
-  const issueCost=m=>{const d=issueDoc(m.ref),ln=d&&(d.lines||[]).find(l=>l.itemId===itemId);return ln&&+ln.cost>0?+ln.cost:null};
-  const priceOf=m=>{
-    if(m.type==='receipt'){if(insP[m.ref]!=null)return+insP[m.ref];const x=byId('inspections',m.ref)||S.inspections.find(i=>i.no===m.ref);return x?effPrice(x):null}
-    if((m.type==='grnEdit'||m.type==='cancel')&&/^GRN-/.test(m.ref||'')){const k=m.ref+'|'+itemId;if(grnP[k]!=null)return+grnP[k];const g=S.grns.find(x=>x.no===m.ref)||byId('grns',m.ref);const l=g&&(g.lines||[]).find(l=>l.itemId===itemId);return l?effPrice(l):null}
-    return null};
-  // cost set-points written in the item history: opening balance, manual edits, corrections, revaluations
-  const sp=((byId('items',itemId)||{}).hist||[]).map(h=>{const t=String(h.a||'');let m=t.match(/^رصيد افتتاحي.*بتكلفة ([\d.]+)/);if(m)return{t:+h.t||0,c:+m[1]};
-    m=t.match(/(?:اتعدلت يدوي|اتصححت|إعادة تقييم:) من ([\d.,]+)[^\d]*لـ ([\d.,]+)/);return m?{t:+h.t||0,c:+String(m[2]).replace(/,/g,'')}:null}).filter(x=>x&&x.c>0).sort((x,y)=>x.t-y.t);
-  let a=-1,c=null,aT=-Infinity;for(let i=i0-1;i>=0;i--){if(mv[i].type==='issue'){const k=issueCost(mv[i]);if(k!=null){a=i;c=k;aT=mv[i].ts||0;break}}}
-  const spB=sp.filter(x=>x.t<fromTs&&x.t>aT).pop();
-  if(spB){c=spB.c;aT=spB.t;a=-1;for(let i=0;i<i0;i++)if((mv[i].ts||0)<=spB.t)a=i}
-  let oh=0;for(let i=0;i<=a;i++)oh+=+mv[i].qty||0;
-  if(c==null){for(let i=0;i<i0;i++)oh+=+mv[i].qty||0;if(oh>1e-9)return{ok:false,why:'مفيش تكلفة مسجلة قبل الاستلام'};a=i0-1}
-  const at={},spA=sp.filter(x=>x.t>aT);let sj=0;
-  for(let i=a+1;i<mv.length;i++){const m=mv[i],q=+m.qty||0;
-    while(sj<spA.length&&spA[sj].t<=(m.ts||0)){c=spA[sj].c;sj++}
-    if(m.type==='open'&&i>a)return{ok:false,why:'فيه رصيد افتتاحي بعد الاستلام'};
-    const p=priceOf(m);
-    if(q>0&&p!=null&&(m.type==='receipt'||m.type==='grnEdit')){const b=Math.max(0,oh);c=c==null||b<=0?p:Math.round(((b*c)+q*p)/(b+q)*10000)/10000}
-    else if(q<0&&p!=null&&(m.type==='grnEdit'||m.type==='cancel')){const nh=oh+q;if(nh>1e-9&&c!=null)c=Math.max(0,Math.round(((oh*c)+q*p)/nh*10000)/10000)}
-    oh=Math.round((oh+q)*1000)/1000;
-    if(m.type==='issue'&&i>=i0&&c!=null)at[m.ref]=c}
-  while(sj<spA.length){c=spA[sj].c;sj++}
-  return{ok:c!=null,cost:c,oh,at,why:c==null?'مفيش تكلفة':''}}
-// checks a replay against the item as it stands now (replay with today's prices must give today's cost & balance)
-function replayValid(itemId,fromTs,ov){const it=byId('items',itemId)||{},r=replayCost(itemId,fromTs,ov);
-  if(!r.ok)return r;const cc=+it.cost||0;
-  if(Math.abs(r.oh-(+it.onHand||0))>0.01)return{ok:false,why:'الرصيد مش مطابق للحركات'};
-  if(Math.abs(r.cost-cc)>Math.max(0.01,cc*0.01))return{ok:false,why:`التكلفة الحالية (${money(cc)}) مش مطابقة لإعادة الحساب (${money(r.cost)}) غالبًا اتعدلت يدوي`};
-  return r}
-// applies a replay: item cost + issues not yet posted. Returns {posted:[issue nos left as they are]}
-async function applyRecost(itemId,r,why){
-  const it=byId('items',itemId);const out={posted:[],repriced:0};if(!it||!r||!r.ok)return out;
-  const old=+it.cost||0;if(Math.abs(old-r.cost)>1e-4)await put('items',itemId,Object.assign({},strip(it),{cost:r.cost}),`${why}: التكلفة من ${money(old)} لـ ${money(r.cost)} (إعادة حساب من تاريخ الاستلام)`);
-  for(const[ref,c]of Object.entries(r.at)){const d=byId('issues',ref)||S.issues.find(x=>x.no===ref);if(!d)continue;
-    const L=clone(d.lines||[]);let ch=false,o=null;L.forEach(l=>{if(l.itemId===itemId&&Math.abs((+l.cost||0)-c)>1e-4){o=+l.cost||0;l.cost=c;ch=true}});if(!ch)continue;
-    if(d.rv==='posted'){out.posted.push(d.no||ref);continue}
-    await patch('issues',d.id,{lines:L},`إعادة تسعير ${itemName(itemId)} من ${money(o)} لـ ${money(c)} · ${why}`);out.repriced++}
-  return out}
 async function addMovement(itemId,qty,type,ref,note,itemExtra,opt){
   const it=byId('items',itemId);if(!it)return;opt=opt||{};
   const mid=opt.key?('MV-'+String(opt.key).replace(/\s+/g,'')):genNo('MV');
@@ -1529,7 +1458,7 @@ function grnForm(poId){
     if(closedGuard(fd.get('date')))return false;
     const pno=String(fd.get('paperNo')||'').trim();
     if(pno&&!drawerNos.GRN){const u=paperUsers('grns','',pno).filter(x=>x.status!=='cancelled');if(u.length){toast(`رقم السند ${pno} متسجل قبل كده في ${u.map(x=>x.no+(x.status?' ('+DOC_ST[x.status][0]+')':'')).join('، ')}`,'bad');return false}}
-    const pid=fd.get('poId'),date=fd.get('date'),lot=fd.get('lot').trim(),expiry=fd.get('expiry')||'',no=formNo('GRN');let lines=[],supplierId,poNo='';let pflags=null;
+    const pid=fd.get('poId'),date=fd.get('date'),lot=fd.get('lot').trim(),expiry=fd.get('expiry')||'',no=formNo('GRN');let lines=[],supplierId,poNo='';
     if(pid){
       const cur=byId('pos',pid);supplierId=cur.supplierId;poNo=cur.no;const pl=clone(cur.lines||[]),rc=clone(cur.receipts||[]);
       pl.forEach((x,i)=>{const q=+fd.get('r_'+i)||0;if(q<=0)return;x.received=(x.received||0)+q;rc.push({grn:no,date,itemId:x.itemId,qty:q,lot});const dp=Math.min(100,Math.max(0,+fd.get('rd_'+i)||0));
@@ -1537,16 +1466,14 @@ function grnForm(poId){
         const rp=toNum(fd.get('rp_'+i));lines.push(Object.assign({itemId:x.itemId,qty:q,price:!isNaN(rp)?rp:(+x.price||0)},dp?{discPct:dp}:{}))});
       if(!lines.length){toast('مفيش كمية مستلمة','bad');return false}
       const z0=lines.filter(l=>!(+l.price>0));if(z0.length){toast('ممنوع صنف يدخل بسعر صفر: '+z0.map(l=>itemName(l.itemId)).join('، ')+'. اكتب سعر فاتورة المورد','bad');return false}
-      pflags=priceGuard(lines);if(!pflags)return false; // before anything is written
       await patch('pos',pid,{lines:pl,receipts:rc},'استلام بإذن '+no);
     }else{
       supplierId=fd.get('supplierId');if(!supplierId){toast('اختار المورد','bad');return false}
       lines=readLines(fd);if(!lines.length){toast(noLinesMsg(fd),'bad');return false}
       const z0=lines.filter(l=>!(+l.price>0));if(z0.length){toast('ممنوع صنف يدخل بسعر صفر: '+z0.map(l=>itemName(l.itemId)).join('، ')+'. اكتب سعر فاتورة المورد','bad');return false}
     }
-    if(!pflags){pflags=priceGuard(lines);if(!pflags)return false}
     const nz=k=>Math.max(0,+fd.get(k)||0),billAdj={billDiscPct:Math.min(100,nz('billDiscPct')),billDiscAmt:nz('billDiscAmt'),deliveryFee:nz('deliveryFee'),loadingFee:nz('loadingFee'),taxPct:Math.min(100,nz('taxPct'))};
-    await put('grns',no,Object.assign({no,date,poId:pid||'',poNo,supplierId,dn:fd.get('dn'),supInv:String(fd.get('supInv')||'').trim(),paperNo:pno,lot,expiry,by:fd.get('by'),notes:fd.get('notes'),lines,billAdj,ts:Date.now()},pflags.length?{priceFlags:pflags}:{}),pflags.length?'سعر مختلف عن المعتاد: '+pflags.map(x=>`${itemName(x.itemId)} ${money(x.price)} (المعتاد ${money(x.ref)}) · السبب: ${x.reason}`).join('، '):undefined);
+    await put('grns',no,{no,date,poId:pid||'',poNo,supplierId,dn:fd.get('dn'),supInv:String(fd.get('supInv')||'').trim(),paperNo:pno,lot,expiry,by:fd.get('by'),notes:fd.get('notes'),lines,billAdj,ts:Date.now()});
     for(const l of lines){const ino=genNo('INS');await put('inspections',ino,Object.assign({no:ino,poId:pid||'',poNo,grn:no,supplierId,itemId:l.itemId,qty:l.qty,price:l.price,lot,expiry,date,status:'pending',ts:Date.now()},l.discPct?{discPct:l.discPct}:{}))}
     toast(`اتسجل إذن الاستلام ${no} واتبعت ${lines.length} صنف للفحص`);
   },body=>{
@@ -1905,15 +1832,12 @@ function grnEditForm(id){
     // no item is ever received at a price of 0
     if(canQP){const z=lines.filter((l,i)=>!rmIdx.includes(i)&&!(+l.price>0)).concat(readLines(fd).filter(l=>!(+l.price>0)));
       if(z.length){toast('ممنوع صنف يدخل بسعر صفر: '+[...new Set(z.map(l=>itemName(l.itemId)))].join('، ')+'. اكتب سعر فاتورة المورد','bad');return false}}
-    const chgP=lines.filter((l,i)=>!rmIdx.includes(i)&&Math.abs(effPrice(l)-effPrice(before[i]))>1e-9).concat(readLines(fd));
-    const pflagsE=chgP.length?priceGuard(chgP,cur.no):[];if(!pflagsE)return false;
     // every original line may go only when at least one new item replaces them (e.g. the wrong item was picked)
     if(rmIdx.length&&rmIdx.length>=lines.length&&!readLines(fd).length){toast('مينفعش الإذن يفضل من غير أصناف. ضيف الصنف الصح تحت، أو لو الإذن كله غلط المدير يلغيه','bad');return false}
     rmIdx.forEach(i=>{lines[i].qty=0;lines[i]._rm=true});
     const nz=k=>{const x=toNum(fd.get(k));return isNaN(x)?0:Math.max(0,x)};
     const billAdj=canPrice?{billDiscPct:Math.min(100,nz('billDiscPct')),billDiscAmt:nz('billDiscAmt'),deliveryFee:nz('deliveryFee'),loadingFee:nz('loadingFee'),taxPct:Math.min(100,nz('taxPct'))}:(cur.billAdj||{});
     const d={date:fd.get('date'),dn:fd.get('dn'),supInv:String(fd.get('supInv')||'').trim(),paperNo:pno,lot:String(fd.get('lot')||'').trim(),by:fd.get('by'),notes:fd.get('notes'),lines,billAdj,rv:'entered',editedAt:Date.now(),editedBy:me.id||''};
-    if(pflagsE.length)d.priceFlags=(cur.priceFlags||[]).concat(pflagsE.map(x=>Object.assign({at:Date.now()},x)));
     if(!cur.poId&&fd.get('supplierId'))d.supplierId=fd.get('supplierId');
     // purchase order: checked before anything is written
     const oldPo=cur.poId||'',newPo=canLinkPo()&&fd.has('poId')?String(fd.get('poId')||''):oldPo,poChg=newPo!==oldPo;
@@ -1936,21 +1860,6 @@ function grnEditForm(id){
       const down={};qd.forEach(({p,d})=>{if(d<0)down[p.l.itemId]=(down[p.l.itemId]||0)-d});
       const short=Object.entries(down).filter(([id,q])=>(+(byId('items',id)||{}).onHand||0)<q-1e-9);
       if(short.length){toast('الرصيد مش كفاية لتقليل الكمية: '+short.map(([id,q])=>`${itemName(id)} (محتاج ${num(q,2)})`).join('، '),'bad');return false}
-      // price corrected: the average is recomputed from the receipt date by replaying the item's movements at the right
-      // price (and the issues since then repriced), instead of pushing the whole difference onto today's balance
-      const ovIns={},ovGrn={},rcFrom={},rcPlan={};
-      const recvTs=x=>{const m=S.movements.filter(m=>m.itemId===x.itemId&&(m.ref===x.id||m.ref===x.no)&&m.type==='receipt').sort((a,b)=>(a.ts||0)-(b.ts||0))[0];return m?m.ts:(x.ts||0)};
-      for(const {l,o,x} of pairs){if(!x||l._rm)continue;if(Math.abs(eff(l)-eff(o))<=1e-9)continue;ovIns[x.id]=eff(l);ovGrn[cur.no+'|'+l.itemId]=eff(l);
-        if(+x.accepted>0)rcFrom[l.itemId]=Math.min(rcFrom[l.itemId]??Infinity,recvTs(x))}
-      const bad=[];
-      for(const[iid,from]of Object.entries(rcFrom)){const it=byId('items',iid)||{},old=+it.cost||0,v=replayValid(iid,from,{});let nw;
-        if(v.ok){nw=replayCost(iid,from,{ins:ovIns,grn:ovGrn}).cost;rcPlan[iid]={from,ok:true}}
-        else{const oh=+it.onHand||0,dl=sum(pairs.filter(p=>p.x&&p.l.itemId===iid&&!p.l._rm),p=>(+p.x.accepted||0)*(eff(p.l)-eff(p.o)));nw=oh>0?Math.round((oh*old+dl)/oh*10000)/10000:old;rcPlan[iid]={from,ok:false,why:v.why}}
-        const r=refPrice(iid,cur.no),base=r?r.p:old;
-        if(!(nw>0)||(base>0&&(nw>base*RC_BLOCK||nw<base/RC_BLOCK)))bad.push(`${itemName(iid)}: التكلفة هتبقى ${money(nw)} والمعتاد ${money(base)}`)}
-      if(bad.length){const msg='التكلفة بعد التعديل هتبقى غير طبيعية:\n'+bad.join('\n');
-        if(!canPost()){toast(msg.replace(/\n/g,' · ')+' · راجع السعر أو ارجع للمدير','bad');return false}
-        if(!confirm(msg+'\n\nمتأكد إن السعر صح وتكمّل؟'))return false}
       // bill first when it goes through the server function: if the server refuses, nothing else has moved yet
       if(viaRpc&&byId('bills','BILL-'+cur.no)){const qOf={};qd.forEach(({p,d})=>qOf[p.x.id]=Math.round(((+p.x.accepted||0)+d)*1000)/1000);
         const pl=pairs.filter(p=>p.x&&p.x.status==='done'&&!p.l._rm).map(p=>Object.assign({insId:p.x.id,price:+p.l.price},qOf[p.x.id]!=null?{qty:qOf[p.x.id]}:{}));
@@ -1961,10 +1870,10 @@ function grnEditForm(id){
       // onto current stock, same rule the bill screen uses for a late line discount; invoice-level discounts/fees stay period items
       for(const {l,o,x} of pairs){if(!x)continue;const acc=+x.accepted||0,dEff=eff(l)-eff(o);
         if(Math.abs(dEff)>1e-9||(+x.price||0)!==(+l.price||0)||(+x.discPct||0)!==(+l.discPct||0))await patch('inspections',x.id,{price:l.price,discPct:+l.discPct||0},'تعديل سعر/خصم إذن الاستلام '+cur.no);
-        if(acc&&Math.abs(dEff)>1e-9&&!(rcPlan[l.itemId]&&rcPlan[l.itemId].ok))costAdj[l.itemId]=(costAdj[l.itemId]||0)+acc*dEff}
+        if(acc&&Math.abs(dEff)>1e-9)costAdj[l.itemId]=(costAdj[l.itemId]||0)+acc*dEff}
       for(const[iid,delta]of Object.entries(costAdj)){const it=byId('items',iid);if(!it)continue;const oh=+it.onHand||0;if(oh<=0)continue;
         const old=+it.cost||0,nw=Math.max(0,Math.round((oh*old+delta)/oh*10000)/10000);
-        await put('items',iid,Object.assign({},strip(it),{cost:nw}),`تعديل سعر إذن ${cur.no}: التكلفة من ${money(old)} لـ ${money(nw)}${rcPlan[iid]&&rcPlan[iid].why?' (تقريبي: '+rcPlan[iid].why+')':''}`)}
+        await put('items',iid,Object.assign({},strip(it),{cost:nw}),`تعديل سعر إذن ${cur.no}: التكلفة من ${money(old)} لـ ${money(nw)}`)}
       // then the quantity difference itself, at the new effective price
       const en=(cur.rvLog||[]).filter(e=>e.to==='edited').length+1,newAcc={};
       for(const {p,d} of qd){const x=p.x,acc=Math.round(((+x.accepted||0)+d)*1000)/1000;newAcc[x.id]=acc;
@@ -1972,11 +1881,6 @@ function grnEditForm(id){
         const e=eff(p.l),before=byId('items',p.l.itemId)||{},oh0=+before.onHand||0,c0=+before.cost||0;
         await addMovement(p.l.itemId,d,'grnEdit',cur.no,'تعديل كمية إذن الاستلام بعد المراجعة',null,{key:cur.no+'-Q'+en+'-'+x.id,date:cur.date||today(),price:d>0&&e?e:null});
         if(d<0){const it=byId('items',p.l.itemId),oh=+it.onHand||0;if(oh>0){const nw=Math.max(0,Math.round(((oh0*c0)+d*e)/oh*10000)/10000);await put('items',it.id,Object.assign({},strip(it),{cost:nw}),`تقليل كمية إذن ${cur.no}: التكلفة من ${money(c0)} لـ ${money(nw)}`)}}}
-      const rcPosted=[],rcLater=[];let rcN=0;
-      for(const[iid,pl]of Object.entries(rcPlan)){if(!pl.ok){rcLater.push(itemName(iid));continue}
-        const r=replayCost(iid,pl.from,{ins:ovIns,grn:ovGrn});if(!r.ok){rcLater.push(itemName(iid));continue}
-        const o=await applyRecost(iid,r,'تصحيح سعر إذن '+cur.no);rcN+=o.repriced;o.posted.forEach(n=>rcPosted.push(`${n} (${itemName(iid)})`))}
-      if(rcN||rcPosted.length||rcLater.length)toast([rcN?`اتعاد تسعير ${rcN} إذن صرف بالسعر الصح`:'',rcPosted.length?`أذونات مترحّلة ماتغيرتش، محتاجة تسوية من الحسابات: ${rcPosted.join('، ')}`:'',rcLater.length?`اتحسبت بالطريقة التقريبية (راجعها): ${rcLater.join('، ')}`:''].filter(Boolean).join(' · '),rcPosted.length||rcLater.length?'bad':'');
       if(cur.poId&&qd.length){const po=byId('pos',cur.poId);if(po){const pl=clone(po.lines||[]),rc=clone(po.receipts||[]);qd.forEach(({p,d})=>{const r=rc.find(r=>r.grn===cur.no&&r.itemId===p.l.itemId);if(r)r.qty=Math.max(0,(+r.qty||0)+d);const ln=pl.find(x=>x.itemId===p.l.itemId);if(ln)ln.received=Math.max(0,(ln.received||0)+d)});await patch('pos',po.id,{lines:pl,receipts:rc},'تعديل كمية إذن الاستلام '+cur.no)}}
       const b=byId('bills','BILL-'+cur.no);
       if(b&&!viaRpc){const bl=clone(b.lines||[]);bl.forEach(bx=>{const pr=pairs.find(p=>p.x&&p.x.id===bx.insId);if(!pr)return;bx.price=+pr.l.price||0;if(newAcc[bx.insId]!=null)bx.qty=newAcc[bx.insId];if(+pr.l.discPct){bx.discPct=+pr.l.discPct;bx.discApplied=Math.round(bx.qty*bx.price*bx.discPct/100*100)/100}else{delete bx.discPct;delete bx.discApplied}});
@@ -2307,11 +2211,30 @@ function ireturnForm(issueId){
 }
 function openIret(id){
   const r=byId('ireturns',id);if(!r)return;
-  openDrawer(`مرتجع صرف ${r.no}`,rvBar('ireturns',r)+`<div class="kv"><div><small>الجهة</small><b>${esc(r.dept||'—')}</b></div><div><small>التاريخ</small><b>${r.date}</b></div><div><small>إذن الصرف</small><b>${r.issueNo?code(r.issueNo):'—'}</b></div><div><small>السبب</small><b>${IR_REASON[r.reason]||'—'}</b></div><div><small>الحالة</small><b>${r.condition==='good'?chip('سليم: رجع المخزون','ok'):chip('تالف','bad')}</b></div>${r.paperNo?`<div><small>رقم السند الورقي</small><b>${esc(r.paperNo)}</b></div>`:''}</div>
+  openDrawer(`مرتجع صرف ${r.no}`,cancelRibbon(r)+rvBar('ireturns',r)+`<div class="kv"><div><small>الجهة</small><b>${esc(r.dept||'—')}</b></div><div><small>التاريخ</small><b>${r.date}</b></div><div><small>إذن الصرف</small><b>${r.issueNo?code(r.issueNo):'—'}</b></div><div><small>السبب</small><b>${IR_REASON[r.reason]||'—'}</b></div><div><small>الحالة</small><b>${r.condition==='good'?chip('سليم: رجع المخزون','ok'):chip('تالف','bad')}</b></div>${r.paperNo?`<div><small>رقم السند الورقي</small><b>${esc(r.paperNo)}</b></div>`:''}</div>
   <div class="panel">${tbl(['الصنف',['الكمية','num'],['تكلفة الوحدة','num'],['القيمة','num']],(r.lines||[]).map(l=>`<tr><td>${esc(itemName(l.itemId))}</td><td class="num">${num(l.qty,2)} ${esc(itemUnit(l.itemId))}</td><td class="num">${money(l.cost)}</td><td class="num">${money(l.qty*l.cost)}</td></tr>`),'—')}</div>
   ${r.notes?`<div class="note"><span>${esc(r.notes)}</span></div>`:''}
   ${histHtml(r)}
-  ${r.issueId?`<div class="actions"><span></span><button class="btn" data-a="openIssue" data-id="${r.issueId}">افتح إذن الصرف</button></div>`:''}`);
+  <div class="actions"><span>${activeDoc(r)&&!isPosted(r)&&canEditMod('approve')?`<button class="btn danger" data-a="cancelIret" data-id="${r.id}">إلغاء المرتجع</button>`:''}</span>${r.issueId?`<button class="btn" data-a="openIssue" data-id="${r.issueId}">افتح إذن الصرف</button>`:''}</div>`);
+}
+function cancelIretForm(id){
+  const r=byId('ireturns',id);if(!r||!activeDoc(r))return;
+  if(isPosted(r)){toast('المرتجع ده اترحّل واتقفل، مينفعش يتلغي','bad');return}
+  if(!canEditMod('approve')){toast('الإلغاء للمدير بس','bad');return}
+  const stockQty=r.condition==='good'?sum(r.lines||[],l=>l.qty):0;
+  openDrawer(`إلغاء مرتجع صرف ${r.no}`,`<form class="main"><div class="note"><span>المرتجع مش هيتمسح: هيفضل ظاهر وعليه «ملغي» والسبب.${stockQty?` <b>${num(stockQty,2)}</b> من الكمية هتتخصم من المخزون تاني (زي ما كانت قبل المرتجع).`:''}${r.issueId?' وإذن الصرف المرتبط هيرجع «المرتجع» فيه زي ما كان قبل المرتجع ده.':''}</span></div>
+  <div class="fg">${area('سبب الإلغاء','reason','',{req:true})}</div>${formActions('ألغي المرتجع')}</form>`,
+  async fd=>{const reason=String(fd.get('reason')||'').trim();if(!reason){toast('اكتب سبب الإلغاء','bad');return false}
+    const cur=byId('ireturns',id);if(!cur||!activeDoc(cur))return false;
+    if(cur.condition==='good'){
+      const agg=aggregate(cur.lines||[]);
+      const short=stockShort(agg);if(short.length){toast('الرصيد مش كفاية يترجع زي ما كان قبل المرتجع: '+short.join('، '),'bad');return false}
+      for(const[iid,q]of Object.entries(agg))await addMovement(iid,-q,'cancel',cur.no,'إلغاء مرتجع صرف: '+reason,null,{key:cur.no+'-CX-'+iid,date:today()});
+    }
+    if(cur.issueId){const s=byId('issues',cur.issueId);if(s){const L=clone(s.lines||[]);(cur.lines||[]).forEach(l=>{const ln=L.find(x=>x.itemId===l.itemId);if(ln)ln.returned=Math.max(0,Math.round(((ln.returned||0)-l.qty)*1000)/1000)});await patch('issues',cur.issueId,{lines:L},'إلغاء مرتجع صرف '+cur.no)}}
+    await patch('ireturns',id,{status:'cancelled',cancelReason:reason,cancelledBy:me.id||'',cancelledAt:Date.now(),rvLog:[...(cur.rvLog||[]),{from:rvOf(cur),to:'cancelled',by:me.id||'',at:Date.now(),note:reason}]},'إلغاء المرتجع: '+reason);
+    toast(`اتلغى مرتجع الصرف ${cur.no}`);
+  });
 }
 
 /* ---------- receipt returns (to supplier) ---------- */
@@ -3274,9 +3197,7 @@ function itemForm(id,pre){
     {const sups=fd.getAll('sp_sup'),prices=fd.getAll('sp_price'),seen=new Set(),rows=[];
      sups.forEach((sid,idx)=>{sid=String(sid||'').trim();if(!sid||seen.has(sid))return;seen.add(sid);rows.push({supplierId:sid,price:Math.max(0,+prices[idx]||0)})});
      d.suppliers=rows;d.prefSupplier=rows[0]?rows[0].supplierId:'';delete d.sp_sup;delete d.sp_price}
-    if(id){const fresh=byId('items',id)||i;if(Math.abs((+d.cost||0)-(+i.cost||0))<1e-9)d.cost=fresh.cost;const cChg=Math.abs((+d.cost||0)-(+fresh.cost||0))>1e-9;
-      if(cChg&&!(+d.cost>0)){toast('تكلفة الصنف مينفعش تبقى صفر','bad');return false}
-      await put('items',id,Object.assign({},strip(fresh),d,{onHand:fresh.onHand}),cChg?`تكلفة الوحدة اتعدلت يدوي من ${fresh.cost} لـ ${d.cost}`:undefined)}
+    if(id){const fresh=byId('items',id)||i;if(Math.abs((+d.cost||0)-(+i.cost||0))<1e-9)d.cost=fresh.cost;await put('items',id,Object.assign({},strip(fresh),d,{onHand:fresh.onHand}))}
     else{const nid=genNo('IT');d.onHand=+d.onHand||0;await put('items',nid,d);if(d.onHand)await put('movements',genNo('MV'),{itemId:nid,qty:d.onHand,type:'open',ref:'',note:'رصيد افتتاحي',date:today(),ts:Date.now()})}
     toast(id?'اتحفظ الصنف':'اتضاف الصنف')},
   body=>{const f=body.querySelector('form.main');if(!i.sku||!id)autoCode(f.sku,()=>nextSku(f.type.value,f.grp.value,id),[f.type,f.grp]);
@@ -4251,7 +4172,7 @@ const ACT={
     const open=rvDocs().filter(x=>!isPosted(x.x)&&String(x.x.date||'')<=v);if(open.length){toast(`فيه ${open.length} إذن بتاريخ لحد ${v} لسه ما اترحّلش. اعتمدهم الأول`,'bad');return}
     const c=byId('settings','main');await put('settings','main',Object.assign({},c?strip(c):{},{closedThrough:v}),'قفل الفترة لحد '+v);toast('اتقفلت الفترة لحد '+v)})),
   issueNew:d=>issueForm(d.id),issueBranch:d=>issueForm(d.id,'branch'),openIssue:d=>openIssue(d.id),editSale:d=>saleForm(d.branch,d.month),
-  iretNew:d=>ireturnForm(d.id),openIret:d=>openIret(d.id),
+  iretNew:d=>ireturnForm(d.id),openIret:d=>openIret(d.id),cancelIret:d=>cancelIretForm(d.id),
   rretNew:d=>rreturnForm(d.id),openRret:d=>openRret(d.id),rretEdit:d=>openRretEdit(d.id),cancelRret:d=>cancelRretForm(d.id),
   custodyNew:()=>custodyForm(),openCustody:d=>openCustody(d.id),custodySettle:d=>custodySettleForm(d.id),custodyEmp:d=>custodyEmpForm(d.id),notifs:()=>notifsDrawer(),notifSound:()=>{const on=!soundOn();try{localStorage.setItem('emdad_notif_sound',on?'on':'off')}catch(e){}if(on)playChime(true);toast(on?'صوت التنبيه اشتغل':'صوت التنبيه اتقفل');notifsDrawer()},notifAllRead:()=>run(async()=>{for(const n of unreadNotifs())await patch('notifs',n.id,{read:true});notifsDrawer()}),notifOpen:d=>run(async()=>{const n=byId('notifs',d.id);if(!n)return;if(!n.read)await patch('notifs',n.id,{read:true});const op=NOTIF_OPEN()[n.col],m=CHAT_MOD[n.col];if(!op||!ACT[op]||!byId(n.col,n.recId)){toast('السجل ده مش متاح عندك. الرسالة: '+String(n.text).slice(0,80));notifsDrawer();return}if(m&&!canSee(m)&&!canEditMod(m)){toast('الشاشة دي مش ضمن صلاحياتك، بس الرسالة وصلتك هنا','bad');notifsDrawer();return}drawerRO=m?!canEditMod(m):false;ACT[op]({id:n.recId})}),
   addShip:()=>shipForm(),editShip:d=>shipForm(d.id),shipNext:d=>run(async()=>{await shipNext(d.id);if(!$('#drawer').hidden)openShip(d.id)}),
