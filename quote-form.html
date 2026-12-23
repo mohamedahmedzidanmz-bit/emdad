@@ -152,12 +152,16 @@ const today=()=>ymd(new Date());
 function addDays(n){const d=new Date();d.setDate(d.getDate()+n);return ymd(d)}
 const unpackDate=s=>s&&s.length===6?`20${s.slice(0,2)}-${s.slice(2,4)}-${s.slice(4,6)}`:'';
 function b64e(o){const b=new TextEncoder().encode(JSON.stringify(o));let s='';b.forEach(x=>s+=String.fromCharCode(x));return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
-// Compact link payload (v2): single-byte Arabic (U+0600..U+067F -> 0x80..0xFF), fields joined by \x1f, base64url.
+// Compact link payload: single-byte Arabic (U+0600..U+067F -> 0x80..0xFF), fields joined by \x1f, base64url.
+// v3 adds a per-supplier token (field 8, 'k') submit_quote checks before trusting the claimed supplier id -
+// v2 links already sent before that change keep working with k:'' (see vault/projects/scm/security.md #13).
 function unpack(t){
   t=t.replace(/-/g,'+').replace(/_/g,'/');while(t.length%4)t+='=';
   const bin=atob(t);let s='';for(let i=0;i<bin.length;i++){const b=bin.charCodeAt(i);s+=b<128?String.fromCharCode(b):String.fromCharCode(0x0600+b-128)}
-  const f=s.split('\x1f');if(f[0]!=='2'||f.length<10)return null;
-  return{r:f[1],s:f[2],q:+f[3]||0,u:f[4],d:unpackDate(f[5]),due:unpackDate(f[6]),w:f[7]?parseInt(f[7],36).toString():'',c:f[8],i:f[9],no:'RFQ-'+f[1]};
+  const f=s.split('\x1f');
+  if(f[0]==='3'&&f.length>=11)return{r:f[1],s:f[2],q:+f[3]||0,u:f[4],d:unpackDate(f[5]),due:unpackDate(f[6]),w:f[7]?parseInt(f[7],36).toString():'',k:f[8],c:f[9],i:f[10],no:'RFQ-'+f[1]};
+  if(f[0]==='2'&&f.length>=10)return{r:f[1],s:f[2],q:+f[3]||0,u:f[4],d:unpackDate(f[5]),due:unpackDate(f[6]),w:f[7]?parseInt(f[7],36).toString():'',k:'',c:f[8],i:f[9],no:'RFQ-'+f[1]};
+  return null;
 }
 let R=null,msg='',draftKey='';
 function show(on){['#req','#form'].forEach(s=>$(s).hidden=!on);$('#bad').hidden=on}
@@ -203,7 +207,7 @@ form.addEventListener('submit',e=>{
   if(errs.length){$('#formErr').textContent=errs.join('، ')+'.';$('#formErr').hidden=false;bad.forEach(x=>x.setAttribute('aria-invalid','true'));bad[0].focus();return}
   $('#formErr').hidden=true;
   const qty=qa>0?qa:R.q;
-  const reply={v:2,r:R.r,s:R.s||'',n:f.sup.value.trim(),cp:f.cp.value.trim(),ph:f.ph.value.trim(),p:price,cur:f.cur.value,vat:f.vat.value,dlv:f.dlv.value,qa:qty,l:lead,vu:f.valid.value,t:f.terms.value.trim(),m:f.note.value.trim().slice(0,300)};
+  const reply={v:2,r:R.r,s:R.s||'',k:R.k||'',n:f.sup.value.trim(),cp:f.cp.value.trim(),ph:f.ph.value.trim(),p:price,cur:f.cur.value,vat:f.vat.value,dlv:f.dlv.value,qa:qty,l:lead,vu:f.valid.value,t:f.terms.value.trim(),m:f.note.value.trim().slice(0,300)};
   const c=CUR[reply.cur];
   msg=[`عرض سعر على طلب ${R.no}`,`الصنف: ${R.i}`,`الشركة: ${reply.n}`,reply.cp?`المسؤول: ${reply.cp}`:'',reply.ph?`التليفون: ${reply.ph}`:'',
     `سعر الوحدة: ${num(price)} ${c} (${reply.vat==='inc'?'شامل':'غير شامل'} الضريبة)`,
