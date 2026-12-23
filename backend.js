@@ -55,15 +55,16 @@
     const head = `<div class="lg-brand"><i>${LOGO}</i><div><b>إمداد</b><span>منظومة سلسلة الإمداد</span></div></div>`;
     const note = msg ? `<p class="lg-msg ${tone || 'bad'}" role="status">${esc(msg)}</p>` : '';
     if (mode === 'setup') { box.innerHTML = `<div class="lg-card">${head}<p class="lg-msg bad">البرنامج لسه مش متوصل بقاعدة البيانات. افتح ملف <b>config.js</b> وحط فيه Project URL والـ anon key من Supabase.</p></div>`; return; }
-    const signup = mode === 'signup', reset = mode === 'reset', newpw = mode === 'newpw';
+    // self-signup removed 2026-12-23 (security plan #9): the team is fully onboarded, no reason to leave this
+    // app accepting signups from anyone with the URL. New accounts go through Supabase Auth → Users → Invite.
+    const reset = mode === 'reset', newpw = mode === 'newpw';
     box.innerHTML = `<form class="lg-card" id="lgForm" novalidate>${head}
-      <b style="font-size:16px">${signup ? 'حساب جديد' : reset ? 'نسيت الباسورد' : newpw ? 'باسورد جديد' : 'تسجيل الدخول'}</b>${note}
-      ${signup ? '<label>الاسم<input id="lgName" name="name" required autocomplete="name"></label>' : ''}
+      <b style="font-size:16px">${reset ? 'نسيت الباسورد' : newpw ? 'باسورد جديد' : 'تسجيل الدخول'}</b>${note}
       ${newpw ? '' : '<label>الإيميل<input id="lgEmail" name="email" type="email" required autocomplete="email" dir="ltr"></label>'}
-      ${reset ? '' : `<label>${newpw ? 'الباسورد الجديد' : 'الباسورد'}<input id="lgPw" name="pw" type="password" required minlength="6" autocomplete="${signup || newpw ? 'new-password' : 'current-password'}" dir="ltr"></label>`}
+      ${reset ? '' : `<label>${newpw ? 'الباسورد الجديد' : 'الباسورد'}<input id="lgPw" name="pw" type="password" required minlength="6" autocomplete="${newpw ? 'new-password' : 'current-password'}" dir="ltr"></label>`}
       ${newpw ? '<label>اكتبه تاني للتأكيد<input id="lgPw2" name="pw2" type="password" required minlength="6" autocomplete="new-password" dir="ltr"></label>' : ''}
-      <button class="pri" type="submit">${signup ? 'اعمل الحساب' : reset ? 'ابعتلي لينك تغيير الباسورد' : newpw ? 'احفظ الباسورد' : 'دخول'}</button>
-      ${newpw ? '<div class="lg-links"><button type="button" data-x="cancelpw">إلغاء، هطلب لينك جديد</button></div>' : `<div class="lg-links">${mode === 'login' ? '<button type="button" data-m="signup">معنديش حساب</button><button type="button" data-m="reset">نسيت الباسورد</button>' : '<button type="button" data-m="login">رجوع لتسجيل الدخول</button>'}</div>`}
+      <button class="pri" type="submit">${reset ? 'ابعتلي لينك تغيير الباسورد' : newpw ? 'احفظ الباسورد' : 'دخول'}</button>
+      ${newpw ? '<div class="lg-links"><button type="button" data-x="cancelpw">إلغاء، هطلب لينك جديد</button></div>' : `<div class="lg-links">${mode === 'login' ? '<button type="button" data-m="reset">نسيت الباسورد</button>' : '<button type="button" data-m="login">رجوع لتسجيل الدخول</button>'}</div>`}
     </form>`;
     box.querySelectorAll('[data-m]').forEach(b => b.onclick = () => screen(b.dataset.m));
     box.querySelectorAll('[data-x=cancelpw]').forEach(b => b.onclick = async () => { setRecovering(false); try { await sb.auth.signOut(); } catch (e) {} location.reload(); });
@@ -72,20 +73,15 @@
     f.onsubmit = async e => {
       e.preventDefault();
       const btn = f.querySelector('.pri'), v = n => (f.querySelector(`[name=${n}]`) || {}).value || '';
-      const email = v('email').trim(), pw = v('pw'), name = v('name').trim();
+      const email = v('email').trim(), pw = v('pw');
       if (!newpw && !/^\S+@\S+\.\S+$/.test(email)) return screen(mode, 'اكتب إيميل صحيح.');
       if (!reset && pw.length < 6) return screen(mode, 'الباسورد لازم يكون 6 حروف أو أكتر.');
-      if (signup && !name) return screen(mode, 'اكتب اسمك عشان التيم يعرف مين اللي سجّل.');
       if (newpw && pw !== v('pw2')) return screen(mode, 'الباسوردين مش زي بعض. اكتبهم تاني.');
       btn.disabled = true;
       try {
         if (mode === 'login') {
           const { error } = await sb.auth.signInWithPassword({ email, password: pw });
           if (error) throw error;
-        } else if (signup) {
-          const { data, error } = await sb.auth.signUp({ email, password: pw, options: { data: { name }, emailRedirectTo: location.href.split('#')[0] } });
-          if (error) throw error;
-          if (!data.session) return screen('login', 'اتعمل الحساب. افتح الإيميل اللي وصلك ودوس على لينك التأكيد، وبعدين ادخل.', 'ok');
         } else if (reset) {
           const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.href.split('#')[0] });
           if (error) throw error;
