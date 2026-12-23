@@ -635,14 +635,17 @@ function genNo(p){const d=new Date();const r=((crypto.randomUUID?crypto.randomUU
 const cfg=()=>byId('settings','main')||{};
 const BAL_HIDE='••••';
 // Excel-style calculator fields: any input with data-calc computes a typed expression (e.g. "120+35", "=1000/4") on blur or Enter.
-function evalCalc(s){
+// dp (decimal places) defaults to 6 (quantities etc. need the extra precision); a field can ask for fewer via data-dp,
+// e.g. receiving prices use data-dp="2" so splitting a box price (150/4) lands on exact قروش instead of a repeating fraction
+function evalCalc(s,dp){
   s=String(s??'').trim();if(!s)return null;
   if(s[0]==='=')s=s.slice(1).trim();
   if(!s||!/^[-+*/().\d\s%]+$/.test(s))return null; // only safe arithmetic characters, never free text
+  const d=Math.pow(10,dp??6);
   try{const v=Function('"use strict";return ('+s.replace(/%/g,'/100')+')')();
-    return(typeof v==='number'&&isFinite(v))?Math.round(v*1e6)/1e6:null}catch(e){return null}
+    return(typeof v==='number'&&isFinite(v))?Math.round(v*d)/d:null}catch(e){return null}
 }
-function runCalc(t){const v=evalCalc(t.value);if(v!=null&&String(v)!==t.value.trim()){t.value=v;t.dispatchEvent(new Event('input',{bubbles:true}));t.dispatchEvent(new Event('change',{bubbles:true}))}}
+function runCalc(t){const v=evalCalc(t.value,t.dataset.dp?+t.dataset.dp:6);if(v!=null&&String(v)!==t.value.trim()){t.value=v;t.dispatchEvent(new Event('input',{bubbles:true}));t.dispatchEvent(new Event('change',{bubbles:true}))}}
 document.addEventListener('blur',e=>{if(e.target.matches&&e.target.matches('input[data-calc]'))runCalc(e.target)},true);
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches&&e.target.matches('input[data-calc]')){e.preventDefault();runCalc(e.target)}});
 const hideBalance=()=>myRole()==='clerk'||(!!cfg().blindStock&&!canEditMod('approve'));
@@ -1248,8 +1251,8 @@ const whOpts=()=>[['','كل المخازن'],...[...S.warehouses].filter(w=>w.ac
 // already typed in (re-rendering the whole lines block would wipe them)
 function wireWhFilter(body,whSel){if(!whSel)return;whSel.addEventListener('change',()=>{const dl=body.querySelector('#items-dl');if(dl)dl.outerHTML=itemsDatalist(whSel.value)})}
 function puText(it,qty){if(!it||!it.purchaseUnit||!(+it.purchaseFactor>0)||!(+qty>0))return'—';return'= '+num(qty/ +it.purchaseFactor,2)+' '+it.purchaseUnit}
-function lineRow(l={},o={}){const it=l.itemId?byId('items',l.itemId):null;return`<div class="line${o.np?' np':''}${o.disc?' ds':''}${o.val?' vl':''}${o.pu?' pu':''}"><span class="li-item"><input name="li_item_q" type="text" list="items-dl" placeholder="دور بالاسم أو الكود" aria-label="الصنف" value="${esc(itemLabel(it))}" autocomplete="off" required><input type="hidden" name="li_item" value="${esc(l.itemId||'')}"></span><input name="li_qty" type="text" inputmode="decimal" data-calc="1" placeholder="الكمية" aria-label="الكمية" value="${l.qty??''}" required>${o.np?'':`<input name="li_price" type="text" inputmode="decimal" data-calc="1" placeholder="سعر الوحدة" aria-label="سعر الوحدة" value="${l.price??''}" required>`}${o.disc?`<input name="li_disc" type="text" inputmode="decimal" placeholder="خصم %" aria-label="خصم % على الصنف" value="${l.discPct||''}">`:''}${o.val?'<span class="li-val num">—</span>':''}${o.pu?`<span class="li-pu sub num">${esc(puText(it,l.qty))}</span>`:''}<button type="button" class="icon" data-a="rmLine" aria-label="احذف السطر">×</button></div>`}
-function linesBlock(lines,o={}){const L=lines&&lines.length?lines:(o.empty?[]:[{}]);return`<div class="lh${o.np?' np':''}${o.disc?' ds':''}${o.val?' vl':''}"><span>الصنف</span><span>الكمية</span>${o.np?'':`<span>${o.priceLbl||'سعر الوحدة'}</span>`}${o.disc?'<span>خصم %</span>':''}${o.val?'<span>القيمة</span>':''}<span></span></div><div class="lines" id="lines" data-np="${o.np?1:''}" data-disc="${o.disc?1:''}" data-val="${o.val?1:''}">${L.map(l=>lineRow(l,o)).join('')}</div><div><button type="button" class="btn sm" data-a="addLine">+ ${o.addLbl||'سطر'}</button></div>${itemsDatalist(o.whId)}`}
+function lineRow(l={},o={}){const it=l.itemId?byId('items',l.itemId):null;return`<div class="line${o.np?' np':''}${o.disc?' ds':''}${o.val?' vl':''}${o.pu?' pu':''}"><span class="li-item"><input name="li_item_q" type="text" list="items-dl" placeholder="دور بالاسم أو الكود" aria-label="الصنف" value="${esc(itemLabel(it))}" autocomplete="off" required><input type="hidden" name="li_item" value="${esc(l.itemId||'')}"></span><input name="li_qty" type="text" inputmode="decimal" data-calc="1" placeholder="الكمية" aria-label="الكمية" value="${l.qty??''}" required>${o.np?'':`<input name="li_price" type="text" inputmode="decimal" data-calc="1"${o.priceDp!=null?` data-dp="${o.priceDp}"`:''} placeholder="سعر الوحدة" aria-label="سعر الوحدة" value="${l.price??''}" required>`}${o.disc?`<input name="li_disc" type="text" inputmode="decimal" placeholder="خصم %" aria-label="خصم % على الصنف" value="${l.discPct||''}">`:''}${o.val?'<span class="li-val num">—</span>':''}${o.pu?`<span class="li-pu sub num">${esc(puText(it,l.qty))}</span>`:''}<button type="button" class="icon" data-a="rmLine" aria-label="احذف السطر">×</button></div>`}
+function linesBlock(lines,o={}){const L=lines&&lines.length?lines:(o.empty?[]:[{}]);return`<div class="lh${o.np?' np':''}${o.disc?' ds':''}${o.val?' vl':''}"><span>الصنف</span><span>الكمية</span>${o.np?'':`<span>${o.priceLbl||'سعر الوحدة'}</span>`}${o.disc?'<span>خصم %</span>':''}${o.val?'<span>القيمة</span>':''}<span></span></div><div class="lines" id="lines" data-np="${o.np?1:''}" data-disc="${o.disc?1:''}" data-val="${o.val?1:''}" data-pricedp="${o.priceDp??''}">${L.map(l=>lineRow(l,o)).join('')}</div><div><button type="button" class="btn sm" data-a="addLine">+ ${o.addLbl||'سطر'}</button></div>${itemsDatalist(o.whId)}`}
 function readLines(fd,np){const it=fd.getAll('li_item'),q=fd.getAll('li_qty'),p=fd.getAll('li_price'),ds=fd.getAll('li_disc');return it.map((x,i)=>{const l={itemId:x,qty:+q[i]||0,price:np?0:(+p[i]||0)};if(ds.length){const d=Math.min(100,Math.max(0,+ds[i]||0));if(d)l.discPct=d}return l}).filter(l=>l.itemId&&l.qty>0)}
 // a specific "اكتب كمية أكبر من صفر" beats the generic "ضيف صنف واحد" when the person DID pick items -
 // just with a zero/negative/blank quantity (e.g. typed a minus sign by habit) - the generic message reads as
@@ -1479,8 +1482,8 @@ function grnForm(poId){
   },body=>{
     const f=body.querySelector('form'),wrap=body.querySelector('#grnLines'),sw=body.querySelector('#supWrap'),ww=body.querySelector('#whWrap');
     const draw=()=>{const pid=f.poId.value;sw.hidden=!!pid;ww.hidden=!!pid;f.supplierId.required=!pid;
-      if(pid){const p=byId('pos',pid);wrap.innerHTML=`<div class="lh rcv ds vl"><span>الصنف</span><span>المتبقي على الأمر</span><span>المستلم دلوقتي</span><span>خصم %</span><span>سعر الوحدة</span><span>القيمة</span></div><div class="lines">${(p.lines||[]).map((x,i)=>{const rem=Math.max(0,x.qty-(x.received||0));return`<div class="line rcv ds vl" data-price="${+x.price||0}"><span>${esc(itemName(x.itemId))}</span><span class="code">${num(rem,2)} ${esc(itemUnit(x.itemId))}</span><input name="r_${i}" type="text" inputmode="decimal" data-calc="1" value="${rem}" aria-label="الكمية المستلمة"><input name="rd_${i}" type="text" inputmode="decimal" placeholder="خصم %" aria-label="خصم % على الصنف"><input name="rp_${i}" type="text" inputmode="decimal" data-calc="1" value="${+x.price||''}" placeholder="سعر الفاتورة" aria-label="سعر الوحدة (حسب فاتورة المورد)" title="سعر أمر الشراء ${price2(x.price)}. عدّله لو فاتورة المورد بسعر تاني"><span class="li-val num">—</span></div>`}).join('')}</div>`}
-      else wrap.innerHTML=linesBlock([],{disc:true,val:true});tot()};
+      if(pid){const p=byId('pos',pid);wrap.innerHTML=`<div class="lh rcv ds vl"><span>الصنف</span><span>المتبقي على الأمر</span><span>المستلم دلوقتي</span><span>خصم %</span><span>سعر الوحدة</span><span>القيمة</span></div><div class="lines">${(p.lines||[]).map((x,i)=>{const rem=Math.max(0,x.qty-(x.received||0));return`<div class="line rcv ds vl" data-price="${+x.price||0}"><span>${esc(itemName(x.itemId))}</span><span class="code">${num(rem,2)} ${esc(itemUnit(x.itemId))}</span><input name="r_${i}" type="text" inputmode="decimal" data-calc="1" value="${rem}" aria-label="الكمية المستلمة"><input name="rd_${i}" type="text" inputmode="decimal" placeholder="خصم %" aria-label="خصم % على الصنف"><input name="rp_${i}" type="text" inputmode="decimal" data-calc="1" data-dp="2" value="${+x.price||''}" placeholder="سعر الفاتورة" aria-label="سعر الوحدة (حسب فاتورة المورد)" title="سعر أمر الشراء ${price2(x.price)}. عدّله لو فاتورة المورد بسعر تاني"><span class="li-val num">—</span></div>`}).join('')}</div>`}
+      else wrap.innerHTML=linesBlock([],{disc:true,val:true,priceDp:2});tot()};
     // live value per line + running GRN total (and the net after the optional bill discounts / fees / tax)
     const tot=grnLiveTotals(body,f);
 
@@ -4225,7 +4228,7 @@ const ACT={
   jrnAdd:()=>{const w=$('#jrnLines');if(w)w.insertAdjacentHTML('beforeend',jrnRowHtml(w._opts))},
   jrnRm:(d,el)=>{const r=el&&el.closest('.line.jrn'),w=$('#jrnLines');if(r&&w&&w.children.length>1){r.remove();w._upd&&w._upd()}else if(r){r.querySelectorAll('input').forEach(i=>i.value='');r.querySelector('select').value='';w._upd&&w._upd()}},
   jrnDay:d=>{const v=+d.v;ui.jrnDate=v?addDays(ui.jrnDate||today(),v):today();render()},
-  addLine:()=>{const w=$('#lines');w.insertAdjacentHTML('beforeend',lineRow({},{np:w.dataset.np==='1',disc:w.dataset.disc==='1',val:w.dataset.val==='1',pu:w.dataset.pu==='1'}));if(w.closest('form.ship'))w.lastElementChild.querySelector('[name=li_price]').required=false},
+  addLine:()=>{const w=$('#lines');w.insertAdjacentHTML('beforeend',lineRow({},{np:w.dataset.np==='1',disc:w.dataset.disc==='1',val:w.dataset.val==='1',pu:w.dataset.pu==='1',priceDp:w.dataset.pricedp||null}));if(w.closest('form.ship'))w.lastElementChild.querySelector('[name=li_price]').required=false},
   addSupRow:()=>{const w=$('#supRows');if(w)w.insertAdjacentHTML('beforeend',supRow())},
   rmLine:(d,b)=>{const w=b.closest('.lines');if(w.children.length>1||w.dataset.optional==='1')b.closest('.line').remove()},
   del:(d,b)=>arm(b,()=>run(async()=>{
