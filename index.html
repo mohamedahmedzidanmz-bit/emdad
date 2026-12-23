@@ -1131,9 +1131,22 @@ const shortId=(id,p)=>{id=String(id||'');return id.startsWith(p+'-')?id.slice(p.
 const packDate=d=>/^\d{4}-\d{2}-\d{2}$/.test(d||'')?d.slice(2,4)+d.slice(5,7)+d.slice(8,10):'';
 const linkClean=s=>String(s||'').replace(/[\x00-\x1f]/g,' ').replace(/×/g,'x').replace(/µ/g,'u').replace(/ک/g,'ك').replace(/ی/g,'ي').replace(/\s+/g,' ').trim();
 function toBytes(s){const out=[];for(const ch of s){const c=ch.codePointAt(0);out.push(c<128?c:(c>=0x0600&&c<=0x067F?c-0x0600+128:63))}return out}
+function ensureSupToken(r,sid){
+  // a random per-(RFQ,supplier) token embedded in that supplier's own invite link - submit_quote checks it
+  // before trusting a claimed supplier id, so a supplier can't edit their own link's `s` field to hijack
+  // another supplier's quote slot (see vault/projects/scm/security.md #13)
+  if(!sid)return'';
+  const tokens=r.tokens||{};
+  if(tokens[sid])return tokens[sid];
+  const tok=Array.from(crypto.getRandomValues(new Uint8Array(5))).map(b=>b.toString(36)).join('').slice(0,6);
+  const next=Object.assign({},tokens,{[sid]:tok});
+  r.tokens=next;
+  patch('rfqs',r.id,{tokens:next}).catch(()=>{});
+  return tok;
+}
 function inviteLink(r,sid){
-  const c=cfg(),wa=waNum(c.whatsapp);
-  const fixed=['2',shortId(r.id,'RFQ'),sid?shortId(sid,'SUP'):'',String(+(+r.qty||0).toFixed(3)),linkClean(itemUnit(r.itemId)).slice(0,6),packDate(r.neededBy),packDate(r.replyBy),wa?parseInt(wa,10).toString(36):''];
+  const c=cfg(),wa=waNum(c.whatsapp),tok=sid?ensureSupToken(r,sid):'';
+  const fixed=['3',shortId(r.id,'RFQ'),sid?shortId(sid,'SUP'):'',String(+(+r.qty||0).toFixed(3)),linkClean(itemUnit(r.itemId)).slice(0,6),packDate(r.neededBy),packDate(r.replyBy),wa?parseInt(wa,10).toString(36):'',tok];
   let item=linkClean(itemName(r.itemId)),comp=linkClean(c.company);
   const room=Math.max(0,LINK_MAX_BYTES-toBytes(fixed.join('\x1f')).length-2);
   let cl=Math.min(comp.length,Math.max(0,room-item.length));
