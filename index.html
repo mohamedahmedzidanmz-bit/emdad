@@ -2596,8 +2596,16 @@ function billNet(b){
   const amount=Math.round((netBeforeTax+taxAmt+delivery)*100)/100;
   return{subtotal,lineDiscAmt,afterLines,pct,pctAmt,fix,fixAmt,discountAmt,netBeforeTax,taxPct,taxAmt,delivery,loading,amount};
 }
-// one bill per GRN: grows as each line on that receipt gets accepted in QA, matching the supplier's actual delivery note/invoice
+// one bill per GRN: grows as each line on that receipt gets accepted in QA, matching the supplier's actual delivery note/invoice.
+// can_write_col('bills') never includes warehouse (that's the general bill-editing ceiling - amount, discount, due
+// date, payment), so this goes through emdad_qc_bill_sync, a SECURITY DEFINER RPC gated on can_write_col('inspections')
+// instead - narrow enough to only ever create/grow one line from one just-confirmed inspection (security.md #12 follow-up).
 async function billForAcceptedInspection(x,acc){
+  if(mode==='live'&&db&&db.rpc){
+    const r=await db.rpc('emdad_qc_bill_sync',{p_ins:x.id,p_accepted:acc});
+    if(r&&r.bill)localSet('bills','BILL-'+(x.grn||x.no),r.bill);
+    schedule();return;
+  }
   const billId='BILL-'+(x.grn||x.no),prev=byId('bills',billId);
   const lines=[...(prev&&prev.lines||[])];
   const li=lines.findIndex(l=>l.insId===x.id);const li0=()=>li>=0?lines[li]:{};
