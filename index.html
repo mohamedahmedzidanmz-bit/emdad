@@ -3581,13 +3581,26 @@ function openCount(id){
   const L=c.lines||[];
   // blind count: whoever can't approve never sees the system balance or the difference, so counting stays honest
   const blind=!canEditMod('approve');
-  const rows=L.map((x,idx)=>{const it=byId('items',x.itemId);const diff=x.actual!=null?Math.round(((+x.actual)-(+x.sys||0))*1000)/1000:null;
+  const heads=blind?['الصنف',['العدد الفعلي','num']]:['الصنف',['رصيد النظام','num'],['العدد الفعلي','num'],['الفرق','num']];
+  // group by item category so the count form matches how counting actually happens on the ground (one family at a
+  // time) - idx stays the line's position in the real (unsorted) c.lines array, since that's what data-cnt-actual
+  // keys off to patch the right line regardless of display order.
+  const ordered=L.map((x,idx)=>({x,idx,it:byId('items',x.itemId)})).sort((a,b)=>
+    String(a.it&&a.it.category||'').localeCompare(String(b.it&&b.it.category||''),'ar')||
+    String(a.it&&a.it.name||'').localeCompare(String(b.it&&b.it.name||''),'ar'));
+  let lastCat=null;const rows=[];
+  ordered.forEach(({x,idx,it})=>{
+    const cat=String(it&&it.category||'').trim()||'بدون تصنيف';
+    if(cat!==lastCat){rows.push(`<tr class="cnt-cat-head"><td colspan="${heads.length}" style="background:var(--soft,#f7f5f7);font-weight:bold">${esc(cat)}</td></tr>`);lastCat=cat}
+    const diff=x.actual!=null?Math.round(((+x.actual)-(+x.sys||0))*1000)/1000:null;
     const diffCol=diff==null||diff===0?'':diff>0?'var(--ok)':'var(--bad)';
     const actualCell=`<td class="num">${open?`<input type="text" inputmode="decimal" data-calc="1" data-cnt-actual="${idx}" value="${x.actual??''}" style="width:90px;text-align:end" aria-label="الكمية الفعلية"> ${esc(it?it.unit||'':'')}`:(x.actual!=null?num(x.actual,2)+' '+esc(it?it.unit||'':''):'—')}</td>`;
-    if(blind)return`<tr><td><b>${esc(it?it.name:'—')}</b><span class="sub code">${esc(it?it.sku||'':'')}</span></td>${actualCell}</tr>`;
-    return`<tr><td><b>${esc(it?it.name:'—')}</b><span class="sub code">${esc(it?it.sku||'':'')}</span></td><td class="num">${num(x.sys,2)} ${esc(it?it.unit||'':'')}</td>${actualCell}<td class="num" style="color:${diffCol}">${diff==null?'—':(diff>0?'+':'')+num(diff,2)}</td></tr>`});
+    const rowText=esc(((it?it.name:'')+' '+(it?it.sku||'':'')).toLowerCase());
+    const nameCell=`<td><b>${esc(it?it.name:'—')}</b><span class="sub code">${esc(it?it.sku||'':'')}</span></td>`;
+    if(blind){rows.push(`<tr data-cnt-row-text="${rowText}">${nameCell}${actualCell}</tr>`);return}
+    rows.push(`<tr data-cnt-row-text="${rowText}">${nameCell}<td class="num">${num(x.sys,2)} ${esc(it?it.unit||'':'')}</td>${actualCell}<td class="num" style="color:${diffCol}">${diff==null?'—':(diff>0?'+':'')+num(diff,2)}</td></tr>`)
+  });
   const counted=L.filter(x=>x.actual!=null).length,diffN=L.filter(x=>x.actual!=null&&Math.round(((+x.actual)-(+x.sys||0))*1000)!==0).length;
-  const heads=blind?['الصنف',['العدد الفعلي','num']]:['الصنف',['رصيد النظام','num'],['العدد الفعلي','num'],['الفرق','num']];
   openDrawer(`جرد ${c.no}`,statusbar([['open','مفتوح'],['posted','معتمد']],c.status,open?`<button class="btn" data-a="saveCount" data-id="${id}">احفظ الأرقام</button><button class="btn pri" data-a="postCount" data-id="${id}">اعتماد الجرد</button><button class="btn danger" data-a="cancelCount" data-id="${id}">إلغاء الجرد</button>`:'')+(c.status==='cancelled'?ribbon('ملغي','bad'):c.status==='posted'?ribbon('معتمد، الفروق اتسجلت في المخزون','ok'):'')+
   `<div class="kv"><div><small>النطاق</small><b>${esc(c.scopeLabel||'')}</b></div><div><small>التاريخ</small><b>${open?`<input type="date" value="${c.date}" data-cnt-date="${id}" style="font:inherit;color:inherit;border:1px solid var(--line);border-radius:4px;padding:2px 4px">`:c.date}</b></div><div><small>عدد الأصناف</small><b>${L.length}</b></div><div><small>اتعد</small><b>${counted}/${L.length}</b></div>${blind?'':`<div><small>فيه فرق</small><b>${diffN}</b></div>`}<div><small>بواسطة</small><b>${whoH(c.createdBy)}</b></div></div>
   ${c.notes?`<div class="note"><span>${esc(c.notes)}</span></div>`:''}
@@ -3597,6 +3610,7 @@ function openCount(id){
     <label class="btn sm" style="cursor:pointer;margin:0">استيراد العدد من Excel<input type="file" id="cntFile" accept=".xlsx,.xls,.csv" style="display:none"></label>
     <span class="sub"><small>نزّل الملف، املا «العدد الفعلي»، وارفعه تاني — من غير ما تغيّر عمود الكود.</small></span>
   </div>`:''}
+  <div style="margin-bottom:8px"><input type="search" data-cnt-search="${id}" placeholder="دوّر على صنف بالاسم أو الكود..." style="width:100%;max-width:320px" aria-label="بحث عن صنف في الجرد"></div>
   <div class="panel" data-cnt-id="${id}" data-cnt-blind="${blind?1:0}">${tbl(heads,rows,'مفيش أصناف في الجرد ده.')}</div>
   ${histHtml(c)}`,null,body=>{
     const fi=body.querySelector('#cntFile');if(!fi)return;
@@ -3664,6 +3678,22 @@ function postCountForm(id){
     }finally{postingCounts.delete(id)}
   });
 }
+document.addEventListener('input',e=>{
+  const t=e.target;if(t.dataset.cntSearch==null)return;
+  const wrap=document.querySelector(`[data-cnt-id="${t.dataset.cntSearch}"]`);if(!wrap)return;
+  const q=t.value.trim().toLowerCase();
+  let curHead=null,anyVis=false;
+  wrap.querySelectorAll('tbody tr').forEach(tr=>{
+    if(tr.classList.contains('cnt-cat-head')){
+      if(curHead)curHead.style.display=anyVis?'':'none';
+      curHead=tr;anyVis=false;return;
+    }
+    const show=!q||(tr.dataset.cntRowText||'').includes(q);
+    tr.style.display=show?'':'none';
+    if(show)anyVis=true;
+  });
+  if(curHead)curHead.style.display=anyVis?'':'none';
+});
 document.addEventListener('input',e=>{
   const t=e.target;if(t.dataset.cntActual==null)return;
   const wrap=t.closest('[data-cnt-id]');if(!wrap)return;
