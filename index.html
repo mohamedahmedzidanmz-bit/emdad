@@ -3627,6 +3627,29 @@ async function importCountFile(id,file){
   toast(`اتحدّث عدد ${matched} صنف من الملف${skipped?` (${skipped} صف من غير صنف متطابق)`:''}`);
   openCount(id);
 }
+// the count stays a draft while open (date is just when it was started); the real date is when you actually finish
+// counting and approve it - which can be days later, and differs per warehouse/scope if you're counting in stages.
+// so ask for that closing date here instead of silently stamping "today": it becomes both the count's own date and
+// the date of the stock-adjustment movements it posts.
+function postCountForm(id){
+  const c=byId('counts',id);if(!c||c.status!=='open')return;
+  const toPost=(c.lines||[]).filter(x=>x.actual!=null&&Math.round(((+x.actual)-(+x.sys||0))*1000)!==0);
+  openDrawer('اعتماد الجرد',`<form class="main"><div class="note"><span>اعتماد الجرد هيسجّل فروق ${toPost.length} صنف في المخزون ومينفعش يترجع.</span></div><div class="fg">
+    ${fld('تاريخ الإقفال (تاريخ العد الفعلي)','date',{type:'date',value:c.date||today(),req:true,hint:'ده اللي هيتسجل بيه تصحيح المخزون، مش لازم يكون النهاردة'})}
+  </div>${formActions('اعتماد الجرد')}</form>`,
+  async fd=>{
+    const date=String(fd.get('date')||'').trim();if(!date){toast('اختار تاريخ الإقفال','bad');return false}
+    if(closedGuard(date))return false;
+    if(postingCounts.has(id))return false;postingCounts.add(id);
+    try{
+      const cur=byId('counts',id);if(!cur||cur.status!=='open')return false;
+      const lines=(cur.lines||[]).filter(x=>x.actual!=null&&Math.round(((+x.actual)-(+x.sys||0))*1000)!==0);
+      for(const x of lines){const diff=Math.round(((+x.actual)-(+x.sys||0))*1000)/1000;await addMovement(x.itemId,diff,'adjust',cur.no,`جرد ${cur.no}`,null,{key:cur.no+'-'+x.itemId,date})}
+      await patch('counts',id,{status:'posted',date,postedBy:me.id||'',postedAt:Date.now()},`اعتماد الجرد بتاريخ ${date}: ${lines.length} صنف اتسوّى`);
+      toast(`اتعمد الجرد. ${lines.length} صنف اتسوّى.`);openCount(id)
+    }finally{postingCounts.delete(id)}
+  });
+}
 document.addEventListener('input',e=>{
   const t=e.target;if(t.dataset.cntActual==null)return;
   const wrap=t.closest('[data-cnt-id]');if(!wrap)return;
@@ -4127,17 +4150,7 @@ const ACT={
   openLedger:d=>itemLedger(d.id),
   addCount:()=>countForm(),openCount:d=>openCount(d.id),exportCountXlsx:(d,b)=>run(async()=>{b.disabled=true;try{await exportCountXlsx(d.id)}finally{b.disabled=false}}),
   saveCount:d=>run(async()=>{const c=byId('counts',d.id);if(!c)return;await patch('counts',d.id,{lines:c.lines});toast('اتحفظت الأرقام')}),
-  postCount:(d,b)=>arm(b,()=>run(async()=>{
-    if(!confirm('اعتماد الجرد هيسجّل الفروق في المخزون ومينفعش يترجع. متأكد؟'))return;
-    if(postingCounts.has(d.id))return;postingCounts.add(d.id);b.disabled=true;
-    try{
-      const c=byId('counts',d.id);if(!c||c.status!=='open')return;
-      const toPost=(c.lines||[]).filter(x=>x.actual!=null&&Math.round(((+x.actual)-(+x.sys||0))*1000)!==0);
-      for(const x of toPost){const diff=Math.round(((+x.actual)-(+x.sys||0))*1000)/1000;await addMovement(x.itemId,diff,'adjust',c.no,`جرد ${c.no}`,null,{key:c.no+'-'+x.itemId})}
-      await patch('counts',d.id,{status:'posted',postedBy:me.id||'',postedAt:Date.now()},`اعتماد الجرد: ${toPost.length} صنف اتسوّى`);
-      toast(`اتعمد الجرد. ${toPost.length} صنف اتسوّى.`);openCount(d.id)
-    }finally{postingCounts.delete(d.id);b.disabled=false}
-  })),
+  postCount:d=>postCountForm(d.id),
   cancelCount:(d,b)=>arm(b,()=>run(async()=>{await patch('counts',d.id,{status:'cancelled'});closeDrawer();toast('اتلغى الجرد')})),
   applyRevalPct:()=>{
     const pct=toNum(($('#revalPct')||{}).value);if(isNaN(pct)){toast('اكتب نسبة صحيحة، موجبة أو سالبة','bad');return}
