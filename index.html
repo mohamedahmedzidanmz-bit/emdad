@@ -1283,13 +1283,19 @@ function sendTarget(p,val){
 }
 function renderPos(){
   const list=S.pos.filter(p=>ui.poFilter==='all'||(ui.poFilter==='pending'?poStatus(p)==='pending':PO_OPEN.includes(poStatus(p)))).filter(p=>match(p.no,supName(p.supplierId),...(p.lines||[]).map(l=>itemName(l.itemId)))).sort((a,b)=>(b.ts||0)-(a.ts||0));
-  const row=p=>{const st=poStatus(p),[l,t]=PO_ST[st];const L=p.lines||[];const ord=sum(L,x=>x.qty),rec=sum(L,x=>x.received||0);const late=['sent','partial'].includes(st)&&p.expected&&p.expected<today();const pr=ord?Math.min(100,rec/ord*100):0;return`<tr class="click" data-a="openPo" data-id="${p.id}"><td>${code(p.no)}</td><td>${esc(supName(p.supplierId))}</td><td>${esc(L[0]?itemName(L[0].itemId):'—')}${L.length>1?`<span class="sub">+ ${L.length-1} صنف تاني</span>`:''}</td><td class="num">${money(poValue(p))}</td><td class="code">${p.expected||'—'} ${late?chip('متأخر','bad'):''}</td><td style="min-width:110px"><span class="code">${num(pr)}%</span><div class="meter"><i style="width:${pr}%"></i></div></td><td>${chip(l,t)}</td><td>${whoH(p.createdBy)}</td></tr>`};
+  const row=p=>{const st=poStatus(p),[l,t]=PO_ST[st];const L=p.lines||[];const late=['sent','partial'].includes(st)&&p.expected&&p.expected<today();const pr=poProgress(p);return`<tr class="click" data-a="openPo" data-id="${p.id}"><td>${code(p.no)}</td><td>${esc(supName(p.supplierId))}</td><td>${esc(L[0]?itemName(L[0].itemId):'—')}${L.length>1?`<span class="sub">+ ${L.length-1} صنف تاني</span>`:''}</td><td class="num">${money(poValue(p))}</td><td class="code">${p.expected||'—'} ${late?chip('متأخر','bad'):''}</td><td style="min-width:110px"><span class="code">${num(pr)}%</span><div class="meter"><i style="width:${pr}%"></i></div></td><td>${chip(l,t)}</td><td>${whoH(p.createdBy)}</td></tr>`};
   const lim=approvalLimit(),np=S.pos.filter(p=>poStatus(p)==='pending').length;
   const empty=S.pos.length?'مفيش أوامر بالفلتر ده.':'<b>مفيش أوامر شراء</b>رسّي على عرض سعر أو اعمل أمر مباشر.';
   const cols=PO_COLS.filter(([k])=>ui.poFilter==='all'||(ui.poFilter==='pending'?k==='appr':!['received','cancelled'].includes(k)));
   return head('أوامر الشراء',`من الإرسال للمورد لحد الاستلام الكامل.${lim?` الأوامر فوق ${money(lim)} بتتعتمد من الإدارة الأول.`:''}`,seg('poFilter',[['open','المفتوحة'],['pending',`بانتظار الاعتماد${np?` (${np})`:''}`],['all','الكل']])+searchBox('رقم أمر، مورد، أو صنف')+`<button class="btn pri w" data-a="addPo">جديد</button>`)+
   (vmode()==='kanban'?kcols(cols,list,p=>PO_STAGE[poStatus(p)],poCard,empty):`<section class="panel">${gtbl(['رقم الأمر','المورد','الأصناف',['القيمة','num'],'التسليم المتوقع','الاستلام','الحالة','بواسطة'],list,row,empty,a=>money(sum(a,poValue)))}</section>`);
 }
+// value-weighted, each line capped at its own ordered qty before summing - an over-received line (common after a
+// receiving correction) can't mask real shortfall on another line by pushing the aggregate past what it delivered.
+// Shared by the list/kanban row and the order's own detail screen so the two always show the same percentage
+// (the list row used to sum raw received qty uncapped, so one over-received line could read as 100% while a
+// genuinely short line was still outstanding).
+function poProgress(p){const L=p.lines||[];const val=sum(L,x=>x.qty*x.price),recVal=sum(L,x=>Math.min(+x.received||0,+x.qty)*x.price);return val?Math.min(100,recVal/val*100):0}
 const PO_STAGE={draft:'draft',pending:'appr',approved:'appr',rejected:'appr',sent:'sent',partial:'partial',received:'received',closed:'received',cancelled:'cancelled'};
 const PO_COLS=[['draft','مسودة'],['appr','الاعتماد'],['sent','مُرسل للمورد'],['partial','استلام جزئي'],['received','مستلم بالكامل'],['cancelled','ملغي']];
 function poCard(p){const st=poStatus(p),[l,t]=PO_ST[st],L=p.lines||[];const late=['sent','partial'].includes(st)&&p.expected&&p.expected<today();
@@ -1382,7 +1388,7 @@ function poFollowupPdfHtml(p){
 }
 function openPo(id){
   const p=byId('pos',id);if(!p)return;const st=poStatus(p),[l,t]=PO_ST[st];const L=p.lines||[];
-  const ovVal=sum(L,x=>x.qty*x.price),ovRecVal=sum(L,x=>Math.min(+x.received||0,+x.qty)*x.price),ovPr=ovVal?Math.min(100,ovRecVal/ovVal*100):0;
+  const ovPr=poProgress(p);
   const canRecv=['sent','partial'].includes(st);
   const appr=needsApproval(poValue(p))||p.approvedBy||['pending','approved','rejected'].includes(st);
   const steps=[['draft','مسودة'],...(appr?[['appr',st==='rejected'?'مرفوض':(st==='approved'||p.approvedBy)?'معتمد':'الاعتماد']]:[]),['sent','مُرسل للمورد'],['partial','استلام جزئي'],['received','مستلم']];
