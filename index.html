@@ -3579,7 +3579,7 @@ function openCount(id){
   const counted=L.filter(x=>x.actual!=null).length,diffN=L.filter(x=>x.actual!=null&&Math.round(((+x.actual)-(+x.sys||0))*1000)!==0).length;
   const heads=blind?['الصنف',['العدد الفعلي','num']]:['الصنف',['رصيد النظام','num'],['العدد الفعلي','num'],['الفرق','num']];
   openDrawer(`جرد ${c.no}`,statusbar([['open','مفتوح'],['posted','معتمد']],c.status,open?`<button class="btn" data-a="saveCount" data-id="${id}">احفظ الأرقام</button><button class="btn pri" data-a="postCount" data-id="${id}">اعتماد الجرد</button><button class="btn danger" data-a="cancelCount" data-id="${id}">إلغاء الجرد</button>`:'')+(c.status==='cancelled'?ribbon('ملغي','bad'):c.status==='posted'?ribbon('معتمد، الفروق اتسجلت في المخزون','ok'):'')+
-  `<div class="kv"><div><small>النطاق</small><b>${esc(c.scopeLabel||'')}</b></div><div><small>التاريخ</small><b>${c.date}</b></div><div><small>عدد الأصناف</small><b>${L.length}</b></div><div><small>اتعد</small><b>${counted}/${L.length}</b></div>${blind?'':`<div><small>فيه فرق</small><b>${diffN}</b></div>`}<div><small>بواسطة</small><b>${whoH(c.createdBy)}</b></div></div>
+  `<div class="kv"><div><small>النطاق</small><b>${esc(c.scopeLabel||'')}</b></div><div><small>التاريخ</small><b>${open?`<input type="date" value="${c.date}" data-cnt-date="${id}" style="font:inherit;color:inherit;border:1px solid var(--line);border-radius:4px;padding:2px 4px">`:c.date}</b></div><div><small>عدد الأصناف</small><b>${L.length}</b></div><div><small>اتعد</small><b>${counted}/${L.length}</b></div>${blind?'':`<div><small>فيه فرق</small><b>${diffN}</b></div>`}<div><small>بواسطة</small><b>${whoH(c.createdBy)}</b></div></div>
   ${c.notes?`<div class="note"><span>${esc(c.notes)}</span></div>`:''}
   ${open?(blind?'<p class="hint">اكتب الكمية اللي لقيتها فعليًا جنب كل صنف، بالعد الحقيقي مش من النظام.</p>':'<p class="hint">اكتب الكمية اللي لقيتها فعليًا جنب كل صنف. الفرق بيتحسب لوحده. دوس «احفظ الأرقام» لو عايز تكمل بعدين، أو «اعتماد الجرد» عشان الفرق يتسجل في المخزون على طول (الإجراء ده نهائي).</p>'):''}
   ${open?`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
@@ -3661,6 +3661,14 @@ document.addEventListener('input',e=>{
   const cell=t.closest('tr').children[3];
   cell.textContent=diff==null?'—':(diff>0?'+':'')+num(diff,2);
   cell.style.color=(diff==null||diff===0)?'':diff>0?'var(--ok)':'var(--bad)';
+});
+// the count stays "open" (draft) for days while you count different warehouses on different days, so its own date
+// needs to be editable any time before approval - not just fixed at whichever moment you first clicked "جرد جديد".
+document.addEventListener('change',async e=>{
+  const t=e.target;if(t.dataset.cntDate==null)return;
+  const id=t.dataset.cntDate,date=t.value;if(!date)return;
+  if(closedGuard(date)){const c=byId('counts',id);if(c)t.value=c.date;return}
+  await patch('counts',id,{date},'تعديل تاريخ الجرد: '+date);toast('اتحدّث تاريخ الجرد');
 });
 
 /* ---------- inventory revaluation ---------- */
