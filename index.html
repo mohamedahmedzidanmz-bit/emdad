@@ -3528,6 +3528,16 @@ function countScopeItems(scope,val){
   if(scope==='type')return act.filter(i=>i.type===val);
   return act;
 }
+// what the system would've shown as this item's balance as of a given date: current onHand rolled back by every
+// movement dated strictly after that date. The movements collection is the durable ledger (every receipt, issue,
+// adjust, cancel... posts one), so this is an exact reconstruction, not an estimate - needed because a count's
+// `sys` snapshot is only ever taken once (at whichever moment a line was added), so moving a count's date after
+// the fact (or backdating it) leaves `sys` showing the balance from the wrong day otherwise.
+function balanceAsOf(itemId,asOf){
+  const it=byId('items',itemId);if(!it)return 0;
+  const future=sum(S.movements.filter(m=>m.itemId===itemId&&String(m.date||'')>asOf),m=>+m.qty||0);
+  return Math.round(((+it.onHand||0)-future)*1000)/1000;
+}
 function renderCounts(){
   const list=[...S.counts].sort((a,b)=>(b.ts||0)-(a.ts||0));
   const row=c=>{const[l,t]=CNT_ST[c.status]||CNT_ST.open,L=c.lines||[];const done=L.filter(x=>x.actual!=null).length;const diff=L.filter(x=>x.actual!=null&&Math.round(((+x.actual)-(+x.sys||0))*1000)!==0).length;
@@ -3643,9 +3653,13 @@ function postCountForm(id){
     if(postingCounts.has(id))return false;postingCounts.add(id);
     try{
       const cur=byId('counts',id);if(!cur||cur.status!=='open')return false;
-      const lines=(cur.lines||[]).filter(x=>x.actual!=null&&Math.round(((+x.actual)-(+x.sys||0))*1000)!==0);
+      // re-anchor every line's "رصيد النظام" to the chosen closing date first - in case it's different from
+      // whatever date was last set on the count (e.g. approved straight from the open screen without touching
+      // the date field there first) - so the diff posted to stock is always against the right day's balance
+      const allLines=(cur.lines||[]).map(x=>Object.assign({},x,{sys:balanceAsOf(x.itemId,date)}));
+      const lines=allLines.filter(x=>x.actual!=null&&Math.round(((+x.actual)-(+x.sys||0))*1000)!==0);
       for(const x of lines){const diff=Math.round(((+x.actual)-(+x.sys||0))*1000)/1000;await addMovement(x.itemId,diff,'adjust',cur.no,`جرد ${cur.no}`,null,{key:cur.no+'-'+x.itemId,date})}
-      await patch('counts',id,{status:'posted',date,postedBy:me.id||'',postedAt:Date.now()},`اعتماد الجرد بتاريخ ${date}: ${lines.length} صنف اتسوّى`);
+      await patch('counts',id,{status:'posted',date,lines:allLines,postedBy:me.id||'',postedAt:Date.now()},`اعتماد الجرد بتاريخ ${date}: ${lines.length} صنف اتسوّى`);
       toast(`اتعمد الجرد. ${lines.length} صنف اتسوّى.`);openCount(id)
     }finally{postingCounts.delete(id)}
   });
@@ -3668,7 +3682,11 @@ document.addEventListener('change',async e=>{
   const t=e.target;if(t.dataset.cntDate==null)return;
   const id=t.dataset.cntDate,date=t.value;if(!date)return;
   if(closedGuard(date)){const c=byId('counts',id);if(c)t.value=c.date;return}
-  await patch('counts',id,{date},'تعديل تاريخ الجرد: '+date);toast('اتحدّث تاريخ الجرد');
+  const c=byId('counts',id);if(!c)return;
+  // moving the date means "رصيد النظام" has to move with it, not stay frozen on whatever day the line was added
+  const lines=(c.lines||[]).map(l=>Object.assign({},l,{sys:balanceAsOf(l.itemId,date)}));
+  await patch('counts',id,{date,lines},'تعديل تاريخ الجرد: '+date+' (وتحديث أرصدة النظام لنفس التاريخ)');
+  toast('اتحدّث تاريخ الجرد والأرصدة');openCount(id);
 });
 
 /* ---------- inventory revaluation ---------- */
