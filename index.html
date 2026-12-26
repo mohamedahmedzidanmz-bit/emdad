@@ -3581,7 +3581,7 @@ function openCount(id){
   const L=c.lines||[];
   // blind count: whoever can't approve never sees the system balance or the difference, so counting stays honest
   const blind=!canEditMod('approve');
-  const heads=blind?['الصنف',['العدد الفعلي','num']]:['الصنف',['رصيد النظام','num'],['العدد الفعلي','num'],['الفرق','num']];
+  const heads=blind?['الصنف',['العدد الفعلي','num'],'ملاحظة']:['الصنف',['رصيد النظام','num'],['العدد الفعلي','num'],['الفرق','num'],'ملاحظة'];
   // group by item category so the count form matches how counting actually happens on the ground (one family at a
   // time) - idx stays the line's position in the real (unsorted) c.lines array, since that's what data-cnt-actual
   // keys off to patch the right line regardless of display order.
@@ -3597,20 +3597,27 @@ function openCount(id){
     const actualCell=`<td class="num">${open?`<input type="text" inputmode="decimal" data-calc="1" data-cnt-actual="${idx}" value="${x.actual??''}" style="width:90px;text-align:end" aria-label="الكمية الفعلية"> ${esc(it?it.unit||'':'')}`:(x.actual!=null?num(x.actual,2)+' '+esc(it?it.unit||'':''):'—')}</td>`;
     const rowText=esc(((it?it.name:'')+' '+(it?it.sku||'':'')).toLowerCase());
     const nameCell=`<td><b>${esc(it?it.name:'—')}</b><span class="sub code">${esc(it?it.sku||'':'')}</span></td>`;
-    if(blind){rows.push(`<tr data-cnt-row-text="${rowText}">${nameCell}${actualCell}</tr>`);return}
-    rows.push(`<tr data-cnt-row-text="${rowText}">${nameCell}<td class="num">${num(x.sys,2)} ${esc(it?it.unit||'':'')}</td>${actualCell}<td class="num" style="color:${diffCol}">${diff==null?'—':(diff>0?'+':'')+num(diff,2)}</td></tr>`)
+    const hasNote=!!String(x.note||'').trim();
+    const noteCell=`<td>${open?`<input type="text" data-cnt-note="${idx}" value="${esc(x.note||'')}" placeholder="محتاج إعادة عد؟" style="width:140px">`:(hasNote?esc(x.note):'—')}</td>`;
+    if(blind){rows.push(`<tr data-cnt-row-text="${rowText}" data-cnt-has-note="${hasNote?1:0}">${nameCell}${actualCell}${noteCell}</tr>`);return}
+    rows.push(`<tr data-cnt-row-text="${rowText}" data-cnt-has-note="${hasNote?1:0}">${nameCell}<td class="num">${num(x.sys,2)} ${esc(it?it.unit||'':'')}</td>${actualCell}<td class="num" style="color:${diffCol}">${diff==null?'—':(diff>0?'+':'')+num(diff,2)}</td>${noteCell}</tr>`)
   });
+  const needsRecount=L.filter(x=>String(x.note||'').trim()).length;
   const counted=L.filter(x=>x.actual!=null).length,diffN=L.filter(x=>x.actual!=null&&Math.round(((+x.actual)-(+x.sys||0))*1000)!==0).length;
   openDrawer(`جرد ${c.no}`,statusbar([['open','مفتوح'],['posted','معتمد']],c.status,open?`<button class="btn" data-a="saveCount" data-id="${id}">احفظ الأرقام</button><button class="btn pri" data-a="postCount" data-id="${id}">اعتماد الجرد</button><button class="btn danger" data-a="cancelCount" data-id="${id}">إلغاء الجرد</button>`:'')+(c.status==='cancelled'?ribbon('ملغي','bad'):c.status==='posted'?ribbon('معتمد، الفروق اتسجلت في المخزون','ok'):'')+
-  `<div class="kv"><div><small>النطاق</small><b>${esc(c.scopeLabel||'')}</b></div><div><small>التاريخ</small><b>${open?`<input type="date" value="${c.date}" data-cnt-date="${id}" style="font:inherit;color:inherit;border:1px solid var(--line);border-radius:4px;padding:2px 4px">`:c.date}</b></div><div><small>عدد الأصناف</small><b>${L.length}</b></div><div><small>اتعد</small><b>${counted}/${L.length}</b></div>${blind?'':`<div><small>فيه فرق</small><b>${diffN}</b></div>`}<div><small>بواسطة</small><b>${whoH(c.createdBy)}</b></div></div>
+  `<div class="kv"><div><small>النطاق</small><b>${esc(c.scopeLabel||'')}</b></div><div><small>التاريخ</small><b>${open?`<input type="date" value="${c.date}" data-cnt-date="${id}" style="font:inherit;color:inherit;border:1px solid var(--line);border-radius:4px;padding:2px 4px">`:c.date}</b></div><div><small>عدد الأصناف</small><b>${L.length}</b></div><div><small>اتعد</small><b>${counted}/${L.length}</b></div>${blind?'':`<div><small>فيه فرق</small><b>${diffN}</b></div>`}<div><small>محتاج إعادة عد</small><b>${needsRecount}</b></div><div><small>بواسطة</small><b>${whoH(c.createdBy)}</b></div></div>
   ${c.notes?`<div class="note"><span>${esc(c.notes)}</span></div>`:''}
-  ${open?(blind?'<p class="hint">اكتب الكمية اللي لقيتها فعليًا جنب كل صنف، بالعد الحقيقي مش من النظام.</p>':'<p class="hint">اكتب الكمية اللي لقيتها فعليًا جنب كل صنف. الفرق بيتحسب لوحده. دوس «احفظ الأرقام» لو عايز تكمل بعدين، أو «اعتماد الجرد» عشان الفرق يتسجل في المخزون على طول (الإجراء ده نهائي).</p>'):''}
+  ${open?(blind?'<p class="hint">اكتب الكمية اللي لقيتها فعليًا جنب كل صنف، بالعد الحقيقي مش من النظام.</p>':'<p class="hint">اكتب الكمية اللي لقيتها فعليًا جنب كل صنف. الفرق بيتحسب لوحده. اكتب في عمود «ملاحظة» لو صنف محتاج إعادة عد. دوس «احفظ الأرقام» لو عايز تكمل بعدين، أو «اعتماد الجرد» عشان الفرق يتسجل في المخزون على طول (الإجراء ده نهائي).</p>'):''}
   ${open?`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
     <button type="button" class="btn sm" data-a="exportCountXlsx" data-id="${id}">تصدير للعد (Excel)</button>
+    <button type="button" class="btn sm" data-a="exportCountRecountXlsx" data-id="${id}">تصدير المحتاج إعادة عد بس (Excel)</button>
     <label class="btn sm" style="cursor:pointer;margin:0">استيراد العدد من Excel<input type="file" id="cntFile" accept=".xlsx,.xls,.csv" style="display:none"></label>
     <span class="sub"><small>نزّل الملف، املا «العدد الفعلي»، وارفعه تاني — من غير ما تغيّر عمود الكود.</small></span>
   </div>`:''}
-  <div style="margin-bottom:8px"><input type="search" data-cnt-search="${id}" placeholder="دوّر على صنف بالاسم أو الكود..." style="width:100%;max-width:320px" aria-label="بحث عن صنف في الجرد"></div>
+  <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+    <input type="search" data-cnt-search="${id}" placeholder="دوّر على صنف بالاسم أو الكود..." style="width:100%;max-width:320px" aria-label="بحث عن صنف في الجرد">
+    <label style="display:flex;gap:6px;align-items:center;font-size:13px;cursor:pointer"><input type="checkbox" data-cnt-recount-only="${id}">اعرض المحتاج إعادة عد بس</label>
+  </div>
   <div class="panel" data-cnt-id="${id}" data-cnt-blind="${blind?1:0}">${tbl(heads,rows,'مفيش أصناف في الجرد ده.')}</div>
   ${histHtml(c)}`,null,body=>{
     const fi=body.querySelector('#cntFile');if(!fi)return;
@@ -3629,6 +3636,22 @@ async function exportCountXlsx(id){
   const help=X.utils.aoa_to_sheet([['تعليمات'],['املا عمود «العدد الفعلي» بالكمية اللي لقيتها فعليًا وقت العد، واحفظ الملف، وارجع ارفعه من شاشة الجرد.'],['متغيّرش عمود الكود — بيه بيتم ربط كل صف بالصنف الصح وقت الرفع.'],['سيب «العدد الفعلي» فاضي لأي صنف لسه ما اتعدش، وهيفضل زي ما هو.']]);
   help['!cols']=[{wch:85}];X.utils.book_append_sheet(wb,help,'تعليمات');
   if(await saveXlsx(X,wb,`جرد ${c.no}.xlsx`))toast('اتنزّل ملف الجرد. املا العدد الفعلي وارفعه تاني');
+}
+// pulls out just the lines someone flagged "note" on (needs recount) - so that list can be handed to whoever is
+// doing the recount instead of making them wade through the whole جرد, and comes back through the same import flow.
+async function exportCountRecountXlsx(id){
+  const c=byId('counts',id);if(!c)return;
+  const lines=(c.lines||[]).filter(x=>String(x.note||'').trim());
+  if(!lines.length){toast('مفيش أصناف متعلّمة بـ«محتاج إعادة عد»','bad');return}
+  const blind=!canEditMod('approve');
+  const X=await loadXLSX(),wb=X.utils.book_new();wb.Workbook={Views:[{RTL:true}]};
+  const head=blind?['الكود','الصنف','الوحدة','العدد الفعلي','الملاحظة']:['الكود','الصنف','الوحدة','رصيد النظام','العدد الفعلي','الملاحظة'];
+  const rows=lines.map(x=>{const it=byId('items',x.itemId)||{};const sku=xlsxCode(it.sku);return blind?[sku,it.name||'',it.unit||'',x.actual??'',x.note||'']:[sku,it.name||'',it.unit||'',x.sys,x.actual??'',x.note||'']});
+  const ws=X.utils.aoa_to_sheet([head,...rows]);ws['!cols']=head.map((h,i)=>({wch:i===1?30:14}));
+  X.utils.book_append_sheet(wb,ws,'إعادة عد');
+  const help=X.utils.aoa_to_sheet([['تعليمات'],[`الملف ده بس الأصناف اللي اتعلّمت «محتاج إعادة عد» (${lines.length} صنف) - ابعته للمسؤول اللي هيعيد العد.`],['يملا عمود «العدد الفعلي» بالعد الجديد، ويحفظ الملف، وترجع ترفعه من شاشة الجرد زي أي ملف عادي.'],['متغيّرش عمود الكود — بيه بيتم ربط كل صف بالصنف الصح وقت الرفع.']]);
+  help['!cols']=[{wch:85}];X.utils.book_append_sheet(wb,help,'تعليمات');
+  if(await saveXlsx(X,wb,`جرد ${c.no} - إعادة عد.xlsx`))toast(`اتنزّل ملف بـ${lines.length} صنف محتاج إعادة عد`);
 }
 async function importCountFile(id,file){
   const c=byId('counts',id);if(!c||c.status!=='open'){toast('الجرد ده مش مفتوح','bad');return}
@@ -3678,21 +3701,35 @@ function postCountForm(id){
     }finally{postingCounts.delete(id)}
   });
 }
-document.addEventListener('input',e=>{
-  const t=e.target;if(t.dataset.cntSearch==null)return;
-  const wrap=document.querySelector(`[data-cnt-id="${t.dataset.cntSearch}"]`);if(!wrap)return;
-  const q=t.value.trim().toLowerCase();
+function applyCntFilter(id){
+  const wrap=document.querySelector(`[data-cnt-id="${id}"]`);if(!wrap)return;
+  const sEl=document.querySelector(`[data-cnt-search="${id}"]`),rEl=document.querySelector(`[data-cnt-recount-only="${id}"]`);
+  const q=(sEl&&sEl.value.trim().toLowerCase())||'',recountOnly=!!(rEl&&rEl.checked);
   let curHead=null,anyVis=false;
   wrap.querySelectorAll('tbody tr').forEach(tr=>{
     if(tr.classList.contains('cnt-cat-head')){
       if(curHead)curHead.style.display=anyVis?'':'none';
       curHead=tr;anyVis=false;return;
     }
-    const show=!q||(tr.dataset.cntRowText||'').includes(q);
+    const show=(!q||(tr.dataset.cntRowText||'').includes(q))&&(!recountOnly||tr.dataset.cntHasNote==='1');
     tr.style.display=show?'':'none';
     if(show)anyVis=true;
   });
   if(curHead)curHead.style.display=anyVis?'':'none';
+}
+document.addEventListener('input',e=>{
+  const t=e.target;if(t.dataset.cntSearch==null)return;applyCntFilter(t.dataset.cntSearch);
+});
+document.addEventListener('change',e=>{
+  const t=e.target;if(t.dataset.cntRecountOnly==null)return;applyCntFilter(t.dataset.cntRecountOnly);
+});
+document.addEventListener('input',e=>{
+  const t=e.target;if(t.dataset.cntNote==null)return;
+  const wrap=t.closest('[data-cnt-id]');if(!wrap)return;
+  const c=byId('counts',wrap.dataset.cntId);if(!c)return;
+  const idx=+t.dataset.cntNote,line=(c.lines||[])[idx];if(!line)return;
+  line.note=t.value;
+  const tr=t.closest('tr');if(tr)tr.dataset.cntHasNote=t.value.trim()?'1':'0';
 });
 document.addEventListener('input',e=>{
   const t=e.target;if(t.dataset.cntActual==null)return;
@@ -4205,6 +4242,7 @@ const ACT={
   copyReport:()=>copyText(reportText()),
   openLedger:d=>itemLedger(d.id),
   addCount:()=>countForm(),openCount:d=>openCount(d.id),exportCountXlsx:(d,b)=>run(async()=>{b.disabled=true;try{await exportCountXlsx(d.id)}finally{b.disabled=false}}),
+  exportCountRecountXlsx:(d,b)=>run(async()=>{b.disabled=true;try{await exportCountRecountXlsx(d.id)}finally{b.disabled=false}}),
   saveCount:d=>run(async()=>{const c=byId('counts',d.id);if(!c)return;await patch('counts',d.id,{lines:c.lines});toast('اتحفظت الأرقام')}),
   postCount:d=>postCountForm(d.id),
   cancelCount:(d,b)=>arm(b,()=>run(async()=>{await patch('counts',d.id,{status:'cancelled'});closeDrawer();toast('اتلغى الجرد')})),
