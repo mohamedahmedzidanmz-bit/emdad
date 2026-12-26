@@ -2578,7 +2578,11 @@ const advanceLeft=sid=>sum(S.payments.filter(p=>p.supplierId===sid&&p.advance),p
 // rejected or pre-QC lots were never billed, so only the from-stock part of a supplier return reduces what we owe
 const rrAP=r=>r.apValue!=null?+r.apValue:(r.lines||[]).some(l=>l.src)?Math.round(sum((r.lines||[]).filter(l=>l.src==='stock'),l=>l.qty*l.price)*100)/100:(+r.value||0);
 function supplierDue(sid){
-  const billsDue=sum(S.bills.filter(b=>b.supplierId===sid),b=>Math.max(0,(+b.amount||0)-(+b.paid||0)));
+  // net across every bill, not clamped per-bill at zero: an overpaid bill (e.g. after a correction to its
+  // amount, security.md 2026-12-26) is real credit sitting with the supplier and must offset what's owed on
+  // their other bills, exactly like the running balance in the account statement ledger below it - clamping
+  // each bill's own remainder to 0 before summing was quietly inflating the total due by any such credit
+  const billsDue=sum(S.bills.filter(b=>b.supplierId===sid),b=>(+b.amount||0)-(+b.paid||0));
   const returned=sum(S.rreturns.filter(r=>r.supplierId===sid&&r.status!=='cancelled'),rrAP);
   return Math.round((billsDue-returned-advanceLeft(sid))*100)/100;
 }
@@ -2647,7 +2651,8 @@ async function resyncGrnBillOnPost(g){
   await patch('bills',b.id,upd,`مزامنة تلقائية عند ترحيل ${g.no}: سطر كان مختلف عن سجل الفحص`);
 }
 function renderBills(){
-  const totalDue=sum(S.bills,b=>Math.max(0,(+b.amount||0)-(+b.paid||0)));
+  // not clamped per-bill (see supplierDue) - an overpaid bill is real credit that offsets total payables
+  const totalDue=sum(S.bills,b=>(+b.amount||0)-(+b.paid||0));
   const overdue=S.bills.filter(b=>billStatus(b)!=='paid'&&b.dueDate&&b.dueDate<today());
   const tools=seg('billsTab',[['bills','الفواتير'],['balances','أرصدة الموردين'],['opening','أرصدة افتتاحية']]);
   if(ui.billsTab==='opening')return renderOpeningTab(tools);
