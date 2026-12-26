@@ -3667,7 +3667,10 @@ async function importCountFile(id,file){
     if(!sku||actRaw===''||actRaw==null)return;
     const act=toNum(actRaw);if(isNaN(act))return;
     const line=lines.find(x=>{const it=byId('items',x.itemId);return it&&String(it.sku||'').trim()===sku});
-    if(line){line.actual=act;matched++}else skipped++;
+    // dates this line to today (the actual counting/recount day), not the count's own header date - an uploaded
+    // sheet, especially the "محتاج إعادة عد" one, is very often counted days after the rest of the جرد, and رصيد
+    // النظام has to match whichever day THIS item was really counted on, not the day the whole count was opened.
+    if(line){line.actual=act;line.date=today();line.sys=balanceAsOf(line.itemId,line.date);matched++}else skipped++;
   });
   if(!matched){toast('مفيش ولا صف اتطابق مع أصناف الجرد ده. استخدم نفس الملف اللي نزّلته من «تصدير للعد»','bad');return}
   await patch('counts',id,{lines});
@@ -3682,7 +3685,7 @@ function postCountForm(id){
   const c=byId('counts',id);if(!c||c.status!=='open')return;
   const toPost=(c.lines||[]).filter(x=>x.actual!=null&&Math.round(((+x.actual)-(+x.sys||0))*1000)!==0);
   openDrawer('اعتماد الجرد',`<form class="main"><div class="note"><span>اعتماد الجرد هيسجّل فروق ${toPost.length} صنف في المخزون ومينفعش يترجع.</span></div><div class="fg">
-    ${fld('تاريخ الإقفال (تاريخ العد الفعلي)','date',{type:'date',value:c.date||today(),req:true,hint:'ده اللي هيتسجل بيه تصحيح المخزون، مش لازم يكون النهاردة'})}
+    ${fld('تاريخ الإقفال (للأصناف اللي لسه ما اتحددش تاريخها بنفسها)','date',{type:'date',value:c.date||today(),req:true,hint:'أي صنف اتعدّ بالفعل (يدوي أو من ملف) متسجل بتاريخه الحقيقي أصلاً؛ ده بس احتياطي لصنف من غير تاريخ خاص'})}
   </div>${formActions('اعتماد الجرد')}</form>`,
   async fd=>{
     const date=String(fd.get('date')||'').trim();if(!date){toast('اختار تاريخ الإقفال','bad');return false}
@@ -3690,13 +3693,14 @@ function postCountForm(id){
     if(postingCounts.has(id))return false;postingCounts.add(id);
     try{
       const cur=byId('counts',id);if(!cur||cur.status!=='open')return false;
-      // re-anchor every line's "رصيد النظام" to the chosen closing date first - in case it's different from
-      // whatever date was last set on the count (e.g. approved straight from the open screen without touching
-      // the date field there first) - so the diff posted to stock is always against the right day's balance
-      const allLines=(cur.lines||[]).map(x=>Object.assign({},x,{sys:balanceAsOf(x.itemId,date)}));
+      // each line that was actually counted already carries its own real count-date (and a sys matching that date -
+      // see the actual-input/import handlers); the closing date picked here is only a fallback for a line that
+      // never got dated on its own (e.g. never touched, still at its original snapshot).
+      const allLines=(cur.lines||[]).map(x=>x.date?x:Object.assign({},x,{sys:balanceAsOf(x.itemId,date),date}));
       const lines=allLines.filter(x=>x.actual!=null&&Math.round(((+x.actual)-(+x.sys||0))*1000)!==0);
-      for(const x of lines){const diff=Math.round(((+x.actual)-(+x.sys||0))*1000)/1000;await addMovement(x.itemId,diff,'adjust',cur.no,`جرد ${cur.no}`,null,{key:cur.no+'-'+x.itemId,date})}
-      await patch('counts',id,{status:'posted',date,lines:allLines,postedBy:me.id||'',postedAt:Date.now()},`اعتماد الجرد بتاريخ ${date}: ${lines.length} صنف اتسوّى`);
+      for(const x of lines){if(closedGuard(x.date))return false}
+      for(const x of lines){const diff=Math.round(((+x.actual)-(+x.sys||0))*1000)/1000;await addMovement(x.itemId,diff,'adjust',cur.no,`جرد ${cur.no}`,null,{key:cur.no+'-'+x.itemId,date:x.date})}
+      await patch('counts',id,{status:'posted',date,lines:allLines,postedBy:me.id||'',postedAt:Date.now()},`اعتماد الجرد: ${lines.length} صنف اتسوّى، كل صنف بتاريخه الحقيقي`);
       toast(`اتعمد الجرد. ${lines.length} صنف اتسوّى.`);openCount(id)
     }finally{postingCounts.delete(id)}
   });
@@ -3737,9 +3741,14 @@ document.addEventListener('input',e=>{
   const c=byId('counts',wrap.dataset.cntId);if(!c)return;
   const idx=+t.dataset.cntActual,line=(c.lines||[])[idx];if(!line)return;
   const v=t.value===''?null:+t.value;line.actual=(v==null||isNaN(v))?null:v;
+  // dates this line to today - the real day it's actually being counted - not the count's shared header date, so
+  // a multi-day count gets each item's رصيد النظام right even if different sections get counted on different days.
+  if(line.actual!=null){line.date=today();line.sys=balanceAsOf(line.itemId,line.date)}
   if(wrap.dataset.cntBlind==='1')return; // blind count: never show the difference while entering
   const diff=line.actual==null?null:Math.round((line.actual-(+line.sys||0))*1000)/1000;
-  const cell=t.closest('tr').children[3];
+  const row=t.closest('tr');
+  const sysCell=row.children[1];if(sysCell)sysCell.textContent=`${num(line.sys,2)} ${(byId('items',line.itemId)||{}).unit||''}`;
+  const cell=row.children[3];
   cell.textContent=diff==null?'—':(diff>0?'+':'')+num(diff,2);
   cell.style.color=(diff==null||diff===0)?'':diff>0?'var(--ok)':'var(--bad)';
 });
@@ -3750,9 +3759,11 @@ document.addEventListener('change',async e=>{
   const id=t.dataset.cntDate,date=t.value;if(!date)return;
   if(closedGuard(date)){const c=byId('counts',id);if(c)t.value=c.date;return}
   const c=byId('counts',id);if(!c)return;
-  // moving the date means "رصيد النظام" has to move with it, not stay frozen on whatever day the line was added
-  const lines=(c.lines||[]).map(l=>Object.assign({},l,{sys:balanceAsOf(l.itemId,date)}));
-  await patch('counts',id,{date,lines},'تعديل تاريخ الجرد: '+date+' (وتحديث أرصدة النظام لنفس التاريخ)');
+  // only lines nobody has actually counted yet (no line of its own date) follow this header date - a line already
+  // counted is pinned to the real day that happened (see the actual-input/import handlers), and nudging the header
+  // date for a different section later must never silently move an already-counted item's balance.
+  const lines=(c.lines||[]).map(l=>l.date?l:Object.assign({},l,{sys:balanceAsOf(l.itemId,date)}));
+  await patch('counts',id,{date,lines},'تعديل تاريخ الجرد: '+date+' (وتحديث أرصدة الأصناف اللي لسه ما اتعدتش)');
   toast('اتحدّث تاريخ الجرد والأرصدة');openCount(id);
 });
 
