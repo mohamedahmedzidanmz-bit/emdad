@@ -3917,13 +3917,23 @@ function reportData(){
   const grns=S.grns.filter(g=>activeDoc(g)&&inR(g.date,R));
   const ins=S.inspections.filter(x=>x.status==='done'&&inR(x.inspectedAt,R));
   const iss=S.issues.filter(x=>activeDoc(x)&&inR(x.date,R)),rr=S.rreturns.filter(x=>activeDoc(x)&&inR(x.date,R)),ir=S.ireturns.filter(x=>inR(x.date,R));
+  // custody (عُهد) is a company expense charged to the holder's cost center the moment it's handed out -
+  // the عُهد list itself is pure tracking/control to chase the employee for settlement, not a cost gate.
+  // a later "سليمة" settlement returns the item to stock, so it credits the dept back; "تالفة"/"مفقودة" settlements
+  // book nothing extra - the expense was already recognized at handout.
+  const custOut=S.custody.filter(c=>inR(c.date,R));
+  const custRetMv=S.movements.filter(m=>m.type==='custodyRet'&&inR(m.date,R));
+  const custRetVal=sum(custRetMv,m=>{const c=S.custody.find(x=>x.no===m.ref);return c?(+m.qty||0)*(+c.unitCost||0):0});
+  const custVal=sum(custOut,c=>(+c.qty||0)*(+c.unitCost||0))-custRetVal;
   const sav=[];
   S.rfqs.filter(r=>r.status==='awarded'&&r.poId).forEach(r=>{const po=byId('pos',r.poId);if(!po||!inR(po.date,R))return;const qs=r.quotes||[],aw=qs.find(q=>q.id===r.awardedQuoteId);if(!aw)return;const others=qs.filter(q=>q.id!==aw.id&&+q.price>0);if(!others.length)return;const avg=sum(others,cmpPrice)/others.length,qty=(po.lines&&po.lines[0]||{}).qty||r.qty;sav.push({r,aw,avg,qty,n:qs.length,saving:(avg-cmpPrice(aw))*qty})});
   const sup=S.suppliers.map(s=>{const sp=sum(pos.filter(p=>p.supplierId===s.id),poValue),si=ins.filter(x=>x.supplierId===s.id),q=sum(si,x=>x.qty),a=sum(si,x=>x.accepted);let rc=0,on=0;S.pos.filter(p=>p.supplierId===s.id).forEach(p=>(p.receipts||[]).forEach(x=>{if(!inR(x.date,R))return;rc++;if(!p.expected||x.date<=p.expected)on++}));return{s,spend:sp,lots:si.length,quality:q?a/q*100:null,onTime:rc?on/rc*100:null,receipts:rc,ret:sum(rr.filter(x=>x.supplierId===s.id),x=>x.value)}}).filter(x=>x.spend||x.lots||x.receipts||x.ret).sort((a,b)=>b.spend-a.spend);
   const dept={};iss.forEach(s=>dept[s.dept]=(dept[s.dept]||0)+sum(s.lines||[],l=>l.qty*l.cost));ir.filter(x=>x.condition==='good').forEach(x=>dept[x.dept]=(dept[x.dept]||0)-sum(x.lines||[],l=>l.qty*l.cost));
-  return{R,pos,grns,ins,iss,rr,ir,sav,sup,dept,
+  custOut.forEach(c=>dept[c.dept]=(dept[c.dept]||0)+(+c.qty||0)*(+c.unitCost||0));
+  custRetMv.forEach(m=>{const c=S.custody.find(x=>x.no===m.ref);if(c)dept[c.dept]=(dept[c.dept]||0)-(+m.qty||0)*(+c.unitCost||0)});
+  return{R,pos,grns,ins,iss,rr,ir,sav,sup,dept,custVal,
     poVal:sum(pos,poValue),grnVal:sum(grns,g=>sum(g.lines||[],l=>l.qty*l.price)),insQ:sum(ins,x=>x.qty),insA:sum(ins,x=>x.accepted),ncr:ins.filter(x=>x.ncr).length,
-    issVal:sum(iss,s=>sum(s.lines||[],l=>l.qty*l.cost)),rrVal:sum(rr,x=>x.value),savTotal:sum(sav,x=>x.saving),
+    issVal:sum(iss,s=>sum(s.lines||[],l=>l.qty*l.cost))+custVal,rrVal:sum(rr,x=>x.value),savTotal:sum(sav,x=>x.saving),
     shipOut:S.shipments.filter(s=>inR(s.shippedAt,R)).length,shipDel:S.shipments.filter(s=>inR(s.deliveredAt,R)).length,
     invVal:sum(S.items,i=>i.onHand*i.cost),low:S.items.filter(isLow),pendAppr:S.pos.filter(p=>poStatus(p)==='pending'),
     overdue:S.pos.filter(p=>['sent','partial'].includes(poStatus(p))&&p.expected&&p.expected<today()),rejPend:pendingRej(),creditPend:S.rreturns.filter(x=>x.status!=='credited'&&x.status!=='cancelled')};
@@ -3943,7 +3953,7 @@ function renderReports(){
     <div class="kpi"><small>التوفير من مقارنة العروض</small><b style="color:var(--ok)">${money(D.savTotal)}</b><span>${D.sav.length} ترسية مقارنة بمتوسط العروض التانية</span></div>
     <div class="kpi"><small>الاستلام</small><b>${money(D.grnVal)}</b><span>${D.grns.length} إذن استلام</span></div>
     <div class="kpi ${acc!=null&&acc<95?'warn':''}"><small>نسبة قبول الجودة</small><b>${acc==null?'—':num(acc,1)+'%'}</b><span>${D.ins.length} لوط · ${D.ncr} NCR</span></div>
-    <div class="kpi"><small>تكلفة الصرف</small><b>${money(D.issVal)}</b><span>${D.iss.length} إذن صرف</span></div>
+    <div class="kpi"><small>تكلفة الصرف</small><b>${money(D.issVal)}</b><span>${D.iss.length} إذن صرف${D.custVal?` + عُهد ${money(D.custVal)}`:''}</span></div>
     <div class="kpi"><small>مرتجعات لموردين</small><b>${money(D.rrVal)}</b><span>${D.rr.length} إذن مرتجع</span></div>
     <div class="kpi"><small>قيمة المخزون الحالية</small><b>${money(D.invVal)}</b><span>${D.low.length} صنف محتاج توريد</span></div>
     <div class="kpi"><small>الشحن</small><b>${D.shipOut}</b><span>شحنة خرجت · ${D.shipDel} اتسلمت</span></div>
@@ -3951,7 +3961,7 @@ function renderReports(){
   <section class="panel"><h2>محتاج قرار من الإدارة <small>دلوقتي، مش مرتبط بالفترة</small></h2>${dec.length?`<ul class="alist">${dec.map(x=>`<li><i class="sev ${x[0]}"></i><div class="tx"><b>${esc(x[1])}</b><span>${esc(x[2])}</span></div>${canSee(x[4])?`<button class="btn sm" data-a="${x[3]}" data-v="${x[4]}">افتح</button>`:''}</li>`).join('')}</ul>`:'<div class="empty"><b>مفيش حاجة مستنية قرار</b>مفيش اعتمادات معلقة ولا تأخيرات.</div>'}</section>
   <div class="grid2">
     <section class="panel"><h2>أداء الموردين في الفترة</h2>${tbl(['المورد',['حجم التعامل','num'],['قبول الجودة','num'],['المواعيد','num'],['مرتجعات','num']],D.sup.map(x=>`<tr><td>${esc(x.s.name)}</td><td class="num">${money(x.spend)}</td><td class="num">${pct(x.quality)}</td><td class="num">${pct(x.onTime)}</td><td class="num">${x.ret?money(x.ret):'—'}</td></tr>`),'مفيش تعاملات مع موردين في الفترة دي.')}</section>
-    <section class="panel"><h2>صافي الصرف حسب الجهة <small>بعد المرتجع السليم</small></h2>${deptE.length?`<div class="bars">${deptE.map(([d,v])=>`<div class="bar"><span>${esc(d)}</span><div class="track"><i style="width:${Math.max(2,v/dmax*100)}%"></i></div><b>${money(v)}</b></div>`).join('')}</div>`:'<div class="empty">مفيش صرف في الفترة دي.</div>'}</section>
+    <section class="panel"><h2>صافي الصرف حسب الجهة <small>بعد المرتجع السليم، شامل العُهد</small></h2>${deptE.length?`<div class="bars">${deptE.map(([d,v])=>`<div class="bar"><span>${esc(d)}</span><div class="track"><i style="width:${Math.max(2,v/dmax*100)}%"></i></div><b>${money(v)}</b></div>`).join('')}</div>`:'<div class="empty">مفيش صرف في الفترة دي.</div>'}</section>
   </div>
   ${(()=>{const R=periodRange(),bs=S.bills.filter(b=>!b.opening&&inR(b.date,R)).map(b=>[b,billNet(b)]).filter(([,n])=>n.lineDiscAmt||n.discountAmt||n.delivery||n.loading);const g={};bs.forEach(([b,n])=>{const k=b.supplierId;g[k]=g[k]||{ld:0,d:0,dl:0,lo:0};g[k].ld+=n.lineDiscAmt;g[k].d+=n.discountAmt;g[k].dl+=n.delivery;g[k].lo+=n.loading});const E=Object.entries(g);const T=k=>sum(E,([,v])=>v[k]);
   return`<section class="panel"><h2>خصومات ومصاريف المشتريات <small>خصم الفاتورة مكتسب · التوصيل والتعتيق مصروف على الفترة</small></h2>${tbl(['المورد',['خصم على أصناف','num'],['خصم مكتسب','num'],['توصيل','num'],['تعتيق','num']],E.map(([k,v])=>`<tr><td>${esc(supName(k))}</td><td class="num">${money(v.ld)}</td><td class="num">${money(v.d)}</td><td class="num">${money(v.dl)}</td><td class="num">${money(v.lo)}</td></tr>`).concat(E.length?[`<tr><td><b>الإجمالي</b></td><td class="num"><b>${money(T('ld'))}</b></td><td class="num"><b>${money(T('d'))}</b></td><td class="num"><b>${money(T('dl'))}</b></td><td class="num"><b>${money(T('lo'))}</b></td></tr>`]:[]),'مفيش خصومات أو مصاريف على فواتير الفترة دي.')}</section>`})()}
