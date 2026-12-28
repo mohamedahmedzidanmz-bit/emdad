@@ -3742,9 +3742,11 @@ document.addEventListener('input',e=>{
   const c=byId('counts',wrap.dataset.cntId);if(!c)return;
   const idx=+t.dataset.cntActual,line=(c.lines||[])[idx];if(!line)return;
   const v=t.value===''?null:+t.value;line.actual=(v==null||isNaN(v))?null:v;
-  // dates this line to today - the real day it's actually being counted - not the count's shared header date, so
-  // a multi-day count gets each item's رصيد النظام right even if different sections get counted on different days.
-  if(line.actual!=null){line.date=today();line.sys=balanceAsOf(line.itemId,line.date)}
+  // dates this line to the count's own opening date (not necessarily today - typing the numbers in often happens a
+  // day or two after the actual physical count), so رصيد النظام shown matches the day the count represents. A
+  // genuinely later recount of specific flagged items goes through the Excel re-import instead, which still dates
+  // itself to the real recount day (see importCountFile) rather than this opening date.
+  if(line.actual!=null){line.date=c.date||today();line.sys=balanceAsOf(line.itemId,line.date)}
   if(wrap.dataset.cntBlind==='1')return; // blind count: never show the difference while entering
   const diff=line.actual==null?null:Math.round((line.actual-(+line.sys||0))*1000)/1000;
   const row=t.closest('tr');
