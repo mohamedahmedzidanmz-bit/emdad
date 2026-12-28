@@ -3593,7 +3593,12 @@ function openCount(id){
   ordered.forEach(({x,idx,it})=>{
     const cat=String(it&&it.category||'').trim()||'بدون تصنيف';
     if(cat!==lastCat){rows.push(`<tr class="cnt-cat-head"><td colspan="${heads.length}" style="background:var(--soft,#f7f5f7);font-weight:bold">${esc(cat)}</td></tr>`);lastCat=cat}
-    const diff=x.actual!=null?Math.round(((+x.actual)-(+x.sys||0))*1000)/1000:null;
+    // sys is only frozen correctly once a line is actually touched (see the input handler below, which recomputes it
+    // against the count's own date); an untouched line still carries whatever onHand/sys snapshot existed the moment
+    // the count was created, which goes stale the instant any movement posts later that same day - so recompute it
+    // live for display here rather than trusting the stored value until the user actually counts it.
+    const sysDisp=x.actual!=null?(+x.sys||0):balanceAsOf(x.itemId,c.date||today());
+    const diff=x.actual!=null?Math.round(((+x.actual)-sysDisp)*1000)/1000:null;
     const diffCol=diff==null||diff===0?'':diff>0?'var(--ok)':'var(--bad)';
     const actualCell=`<td class="num">${open?`<input type="text" inputmode="decimal" data-calc="1" data-cnt-actual="${idx}" value="${x.actual??''}" style="width:90px;text-align:end" aria-label="الكمية الفعلية"> ${esc(it?it.unit||'':'')}`:(x.actual!=null?num(x.actual,2)+' '+esc(it?it.unit||'':''):'—')}</td>`;
     const rowText=esc(((it?it.name:'')+' '+(it?it.sku||'':'')).toLowerCase());
@@ -3601,7 +3606,7 @@ function openCount(id){
     const hasNote=!!String(x.note||'').trim();
     const noteCell=`<td>${open?`<input type="text" data-cnt-note="${idx}" value="${esc(x.note||'')}" placeholder="محتاج إعادة عد؟" style="width:140px">`:(hasNote?esc(x.note):'—')}</td>`;
     if(blind){rows.push(`<tr data-cnt-row-text="${rowText}" data-cnt-has-note="${hasNote?1:0}">${nameCell}${actualCell}${noteCell}</tr>`);return}
-    rows.push(`<tr data-cnt-row-text="${rowText}" data-cnt-has-note="${hasNote?1:0}">${nameCell}<td class="num">${num(x.sys,2)} ${esc(it?it.unit||'':'')}</td>${actualCell}<td class="num" style="color:${diffCol}">${diff==null?'—':(diff>0?'+':'')+num(diff,2)}</td>${noteCell}</tr>`)
+    rows.push(`<tr data-cnt-row-text="${rowText}" data-cnt-has-note="${hasNote?1:0}">${nameCell}<td class="num">${num(sysDisp,2)} ${esc(it?it.unit||'':'')}</td>${actualCell}<td class="num" style="color:${diffCol}">${diff==null?'—':(diff>0?'+':'')+num(diff,2)}</td>${noteCell}</tr>`)
   });
   const needsRecount=L.filter(x=>String(x.note||'').trim()).length;
   const counted=L.filter(x=>x.actual!=null).length,diffN=L.filter(x=>x.actual!=null&&Math.round(((+x.actual)-(+x.sys||0))*1000)!==0).length;
@@ -3631,7 +3636,7 @@ async function exportCountXlsx(id){
   const blind=!canEditMod('approve');
   const X=await loadXLSX(),wb=X.utils.book_new();wb.Workbook={Views:[{RTL:true}]};
   const head=blind?['الكود','الصنف','الوحدة','العدد الفعلي']:['الكود','الصنف','الوحدة','رصيد النظام','العدد الفعلي'];
-  const rows=(c.lines||[]).map(x=>{const it=byId('items',x.itemId)||{};const sku=xlsxCode(it.sku);return blind?[sku,it.name||'',it.unit||'',x.actual??'']:[sku,it.name||'',it.unit||'',x.sys,x.actual??'']});
+  const rows=(c.lines||[]).map(x=>{const it=byId('items',x.itemId)||{};const sku=xlsxCode(it.sku);const sysDisp=x.actual!=null?(+x.sys||0):balanceAsOf(x.itemId,c.date||today());return blind?[sku,it.name||'',it.unit||'',x.actual??'']:[sku,it.name||'',it.unit||'',sysDisp,x.actual??'']});
   const ws=X.utils.aoa_to_sheet([head,...rows]);ws['!cols']=head.map((h,i)=>({wch:i===1?30:14}));
   X.utils.book_append_sheet(wb,ws,'جرد');
   const help=X.utils.aoa_to_sheet([['تعليمات'],['املا عمود «العدد الفعلي» بالكمية اللي لقيتها فعليًا وقت العد، واحفظ الملف، وارجع ارفعه من شاشة الجرد.'],['متغيّرش عمود الكود — بيه بيتم ربط كل صف بالصنف الصح وقت الرفع.'],['سيب «العدد الفعلي» فاضي لأي صنف لسه ما اتعدش، وهيفضل زي ما هو.']]);
@@ -3647,7 +3652,7 @@ async function exportCountRecountXlsx(id){
   const blind=!canEditMod('approve');
   const X=await loadXLSX(),wb=X.utils.book_new();wb.Workbook={Views:[{RTL:true}]};
   const head=blind?['الكود','الصنف','الوحدة','العدد الفعلي','الملاحظة']:['الكود','الصنف','الوحدة','رصيد النظام','العدد الفعلي','الملاحظة'];
-  const rows=lines.map(x=>{const it=byId('items',x.itemId)||{};const sku=xlsxCode(it.sku);return blind?[sku,it.name||'',it.unit||'',x.actual??'',x.note||'']:[sku,it.name||'',it.unit||'',x.sys,x.actual??'',x.note||'']});
+  const rows=lines.map(x=>{const it=byId('items',x.itemId)||{};const sku=xlsxCode(it.sku);const sysDisp=x.actual!=null?(+x.sys||0):balanceAsOf(x.itemId,c.date||today());return blind?[sku,it.name||'',it.unit||'',x.actual??'',x.note||'']:[sku,it.name||'',it.unit||'',sysDisp,x.actual??'',x.note||'']});
   const ws=X.utils.aoa_to_sheet([head,...rows]);ws['!cols']=head.map((h,i)=>({wch:i===1?30:14}));
   X.utils.book_append_sheet(wb,ws,'إعادة عد');
   const help=X.utils.aoa_to_sheet([['تعليمات'],[`الملف ده بس الأصناف اللي اتعلّمت «محتاج إعادة عد» (${lines.length} صنف) - ابعته للمسؤول اللي هيعيد العد.`],['يملا عمود «العدد الفعلي» بالعد الجديد، ويحفظ الملف، وترجع ترفعه من شاشة الجرد زي أي ملف عادي.'],['متغيّرش عمود الكود — بيه بيتم ربط كل صف بالصنف الصح وقت الرفع.']]);
