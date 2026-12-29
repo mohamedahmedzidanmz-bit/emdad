@@ -1506,7 +1506,7 @@ function grnForm(poId){
     const f=body.querySelector('form'),wrap=body.querySelector('#grnLines'),sw=body.querySelector('#supWrap'),ww=body.querySelector('#whWrap');
     const draw=()=>{const pid=f.poId.value;sw.hidden=!!pid;ww.hidden=!!pid;f.supplierId.required=!pid;
       if(pid){const p=byId('pos',pid);wrap.innerHTML=`<div class="lh rcv ds vl"><span>الصنف</span><span>المتبقي على الأمر</span><span>المستلم دلوقتي</span><span>خصم %</span><span>سعر الوحدة</span><span>القيمة</span></div><div class="lines">${(p.lines||[]).map((x,i)=>{const rem=Math.max(0,x.qty-(x.received||0));return`<div class="line rcv ds vl" data-price="${+x.price||0}"><span>${esc(itemName(x.itemId))}</span><span class="code">${num(rem,2)} ${esc(itemUnit(x.itemId))}</span><input name="r_${i}" type="text" inputmode="decimal" data-calc="1" value="${rem}" aria-label="الكمية المستلمة"><input name="rd_${i}" type="text" inputmode="decimal" placeholder="خصم %" aria-label="خصم % على الصنف"><input name="rp_${i}" type="text" inputmode="decimal" data-calc="1" data-dp="2" value="${+x.price||''}" placeholder="سعر الفاتورة" aria-label="سعر الوحدة (حسب فاتورة المورد)" title="سعر أمر الشراء ${price2(x.price)}. عدّله لو فاتورة المورد بسعر تاني"><span class="li-val num">—</span></div>`}).join('')}</div>`}
-      else wrap.innerHTML=linesBlock([],{disc:true,val:true,priceDp:2});tot()};
+      else wrap.innerHTML=linesBlock([],{disc:true,val:true,priceDp:2,pu:true});tot()};
     // live value per line + running GRN total (and the net after the optional bill discounts / fees / tax)
     const tot=grnLiveTotals(body,f);
 
@@ -1518,10 +1518,16 @@ function grnForm(poId){
     // override it here with that supplier's own registered standing price when one exists, same priority rule the
     // PO form already applies (a per-supplier price beats the blended average, which mixes every supplier together).
     const stdPrice=(it,sid)=>{if(!it||!sid)return null;const sp=(it.suppliers||[]).find(s=>s.supplierId===sid);return sp&&sp.price>0?sp.price:null};
-    const applyStd=row=>{if(f.poId.value)return;const nameInp=row.querySelector('[name=li_item_q]'),pin=row.querySelector('[name=li_price]');if(!nameInp||!pin)return;const it=itemByLabel(nameInp.value);const sp=stdPrice(it,f.supplierId.value);if(sp!=null)pin.value=sp};
+    const applyStd=row=>{if(f.poId.value)return;const nameInp=row.querySelector('[name=li_item_q]'),pin=row.querySelector('[name=li_price]');if(!nameInp||!pin)return;const it=itemByLabel(nameInp.value);const sp=stdPrice(it,f.supplierId.value);if(sp!=null)pin.value=sp;rowWarn(row)};
+    // the price stays freely editable (an invoice can legitimately differ from the registered standing price -
+    // a stale master record, a volume discount, a one-off deal), so it never blocks saving - it just flags a
+    // mismatch loudly instead of letting it slide through silently, which is exactly what let GRN-2612-1189C1C6
+    // post at 36 unnoticed while the item's own registered price for that supplier was 38.
+    const rowWarn=row=>{if(f.poId.value)return;const w=row.querySelector('.li-warn');if(!w)return;const nameInp=row.querySelector('[name=li_item_q]'),pin=row.querySelector('[name=li_price]');const it=nameInp&&itemByLabel(nameInp.value);const sp=it&&stdPrice(it,f.supplierId.value);const typed=pin?evalCalc(pin.value):NaN;w.textContent=!it?'':sp==null?'⚠ مفيش سعر مسجل لهذا المورد لهذا الصنف':(!isNaN(typed)&&Math.abs(typed-sp)>1e-6?`⚠ السعر (${num(typed,2)}) مختلف عن السعر المسجل لهذا المورد (${num(sp,2)})`:'')};
     body.addEventListener('change',e=>{
       if(e.target.name==='li_item_q')applyStd(e.target.closest('.line'));
       else if(e.target===f.supplierId)wrap.querySelectorAll('.line').forEach(applyStd);
+      else if(e.target.name==='li_price'){const row=e.target.closest('.line');if(row)rowWarn(row)}
     });
   });
 }
