@@ -1512,6 +1512,17 @@ function grnForm(poId){
 
     f.poId.addEventListener('change',draw);draw();
     wireWhFilter(body,f.whId);
+    // direct receipt (no PO): a document-level capture listener (scm.html, global li_item_q handler) always fills
+    // the price field from the item's blended average cost the instant an item is picked - same as every other
+    // line-item form. A GRN is always against one named supplier though, so once that generic fill has happened,
+    // override it here with that supplier's own registered standing price when one exists, same priority rule the
+    // PO form already applies (a per-supplier price beats the blended average, which mixes every supplier together).
+    const stdPrice=(it,sid)=>{if(!it||!sid)return null;const sp=(it.suppliers||[]).find(s=>s.supplierId===sid);return sp&&sp.price>0?sp.price:null};
+    const applyStd=row=>{if(f.poId.value)return;const nameInp=row.querySelector('[name=li_item_q]'),pin=row.querySelector('[name=li_price]');if(!nameInp||!pin)return;const it=itemByLabel(nameInp.value);const sp=stdPrice(it,f.supplierId.value);if(sp!=null)pin.value=sp};
+    body.addEventListener('change',e=>{
+      if(e.target.name==='li_item_q')applyStd(e.target.closest('.line'));
+      else if(e.target===f.supplierId)wrap.querySelectorAll('.line').forEach(applyStd);
+    });
   });
 }
 function openGrn(id){
