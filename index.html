@@ -1272,7 +1272,12 @@ function readLines(fd,np){const it=fd.getAll('li_item'),q=fd.getAll('li_qty'),p=
 // "you didn't add anything" even though the rows are right there, which is exactly what confused a real user
 function noLinesMsg(fd){if(fd.getAll('li_item_q').some((v,i)=>String(v).trim()&&!fd.getAll('li_item')[i]))return'فيه صنف مكتوب بس مش مختار. اضغط على الصنف من القايمة اللي بتظهر تحت الخانة';return fd.getAll('li_item').some(Boolean)?'لازم الكمية تكون رقم أكبر من صفر لكل صنف مُدخَل':'ضيف صنف واحد على الأقل'}
 function aggregate(lines){const m={};lines.forEach(l=>m[l.itemId]=(m[l.itemId]||0)+l.qty);return m}
-function stockShort(need){const hb=hideBalance();return Object.entries(need).filter(([id,q])=>(+(byId('items',id)||{}).onHand||0)<q-1e-9).map(([id,q])=>hb?`${itemName(id)} (الكمية مش متاحة)`:`${itemName(id)} (محتاج ${num(q,2)}، متاح ${num((byId('items',id)||{}).onHand,2)})`)}
+// `asOf`: when a movement will be posted with a past date (editing an already-posted issue/return/custody/GRN back onto
+// its original date), checking today's live onHand isn't enough - plenty of stock can exist today from receipts that
+// came in *after* that date, while the item was actually short on the date itself. Pass the movement's own date here
+// so the check uses the balance as it stood then (see balanceAsOf) instead of today's; omitted or today, behaves as before.
+function stockShort(need,asOf){const hb=hideBalance(),past=asOf&&asOf<today(),avail=id=>past?balanceAsOf(id,asOf):(+(byId('items',id)||{}).onHand||0);
+  return Object.entries(need).filter(([id,q])=>avail(id)<q-1e-9).map(([id,q])=>hb?`${itemName(id)} (الكمية مش متاحة)`:`${itemName(id)} (محتاج ${num(q,2)}، متاح ${num(avail(id),2)})`)}
 const linesSummary=L=>(L||[]).length?`${esc(itemName(L[0].itemId))}${L.length>1?`<span class="sub">+ ${L.length-1} صنف تاني</span>`:''}`:'—';
 // status a PO moves to when someone asks to send it: over the limit it waits for an approver, unless an approver sends it
 function sendTarget(p,val){
@@ -1780,7 +1785,7 @@ async function saveIssueEdit(id,fd,lines,isBranch){
   const oldA=aggregate(cur.lines||[]),newA=aggregate(lines),delta={};
   new Set([...Object.keys(oldA),...Object.keys(newA)]).forEach(k=>{const d=Math.round(((newA[k]||0)-(oldA[k]||0))*1000)/1000;if(d)delta[k]=d});
   const more={};Object.entries(delta).forEach(([k,d])=>{if(d>0)more[k]=d});
-  const short=stockShort(more);if(short.length){toast('الرصيد مش كفاية للزيادة: '+short.join('، '),'bad');return false}
+  const short=stockShort(more,date);if(short.length){toast('الرصيد مش كفاية للزيادة: '+short.join('، '),'bad');return false}
   const n=(cur.rvLog||[]).filter(e=>e.to==='edited').length+1,toBranch=isBranch||(deptRec&&deptRec.kind==='branch');
   const oldCost={},oldPrice={};(cur.lines||[]).forEach(l=>{oldCost[l.itemId]=l.cost;if(l.price!=null&&(+l.price>0||l.pm))oldPrice[l.itemId]={price:+l.price,pm:l.pm,mk:l.mk}});
   const newLines=lines.map(l=>{const it=byId('items',l.itemId)||{};return Object.assign({itemId:l.itemId,qty:l.qty,cost:oldCost[l.itemId]!=null?oldCost[l.itemId]:(+it.cost||0),returned:0},toBranch?(oldPrice[l.itemId]?Object.fromEntries(Object.entries(oldPrice[l.itemId]).filter(([k,v])=>v!=null)):branchLine(it,oldCost[l.itemId]!=null?oldCost[l.itemId]:(+it.cost||0))):{})});
@@ -1901,8 +1906,8 @@ function grnEditForm(id){
       const qd=pairs.map(p=>({p,d:Math.round(((+p.l.qty||0)-(+p.o.qty||0))*1000)/1000})).filter(z=>z.d&&z.p.x&&z.p.x.status==='done');
       for(const {p} of qd)if(+p.x.rejected>0){toast(`${itemName(p.l.itemId)}: الإذن فيه كمية مرفوضة في الفحص، تعديل الكمية بيبقى بمرتجع لمورد`,'bad');return false}
       const down={};qd.forEach(({p,d})=>{if(d<0)down[p.l.itemId]=(down[p.l.itemId]||0)-d});
-      const short=Object.entries(down).filter(([id,q])=>(+(byId('items',id)||{}).onHand||0)<q-1e-9);
-      if(short.length){toast('الرصيد مش كفاية لتقليل الكمية: '+short.map(([id,q])=>`${itemName(id)} (محتاج ${num(q,2)})`).join('، '),'bad');return false}
+      const short=stockShort(down,cur.date||today());
+      if(short.length){toast('الرصيد مش كفاية لتقليل الكمية: '+short.join('، '),'bad');return false}
       // bill first when it goes through the server function: if the server refuses, nothing else has moved yet
       if(viaRpc&&byId('bills','BILL-'+cur.no)){const qOf={};qd.forEach(({p,d})=>qOf[p.x.id]=Math.round(((+p.x.accepted||0)+d)*1000)/1000);
         const pl=pairs.filter(p=>p.x&&p.x.status==='done'&&!p.l._rm).map(p=>Object.assign({insId:p.x.id,price:+p.l.price},qOf[p.x.id]!=null?{qty:qOf[p.x.id]}:{}));
@@ -2423,9 +2428,9 @@ async function saveRretEdit(id,fd){
   const oldA=aggregate(cur.lines||[]),newA=aggregate(lines),delta={};
   new Set([...Object.keys(oldA),...Object.keys(newA)]).forEach(k=>{const d=Math.round(((newA[k]||0)-(oldA[k]||0))*1000)/1000;if(d)delta[k]=d});
   const more={};Object.entries(delta).forEach(([k,d])=>{if(d>0)more[k]=d});
-  const short=stockShort(more);if(short.length){toast('الرصيد مش كفاية للزيادة: '+short.join('، '),'bad');return false}
+  const rDate=fd.get('date'),short=stockShort(more,rDate);if(short.length){toast('الرصيد مش كفاية للزيادة: '+short.join('، '),'bad');return false}
   const n=(cur.rvLog||[]).filter(e=>e.to==='edited').length+1;
-  for(const[iid,d]of Object.entries(delta))await addMovement(iid,-d,'rreturnEdit',cur.no,supName(sid),null,{key:cur.no+'-E'+n+'-'+iid,date:fd.get('date')});
+  for(const[iid,d]of Object.entries(delta))await addMovement(iid,-d,'rreturnEdit',cur.no,supName(sid),null,{key:cur.no+'-E'+n+'-'+iid,date:rDate});
   const now=Date.now(),val=Math.round(sum(lines,l=>l.qty*l.price)*100)/100;
   await patch('rreturns',id,{reason:fd.get('reason'),paperNo:(fd.get('paperNo')||'').trim(),date:fd.get('date'),notes:fd.get('notes'),lines,value:val,apValue:val,
     rv:'entered',editedAt:now,editedBy:me.id||'',rvLog:[...(cur.rvLog||[]),{from:rvOf(cur),to:'edited',by:me.id||'',at:now,before:snap(cur)}]},'اتعدّل بعد ملاحظة المراجع ورجع للمراجعة');
@@ -2531,7 +2536,7 @@ async function saveCustodyEdit(id,fd,canItem){
     // stock for the new-item swap and every extra line is checked together, before any write, so a
     // shortage on a later line doesn't leave an earlier one already posted
     const need=Object.assign({},aggregate(extra));if(newItemId!==cur.itemId)need[newItemId]=(need[newItemId]||0)+newQty;else if(newQty>cur.qty)need[cur.itemId]=(need[cur.itemId]||0)+(newQty-cur.qty);
-    const short=stockShort(need);if(short.length){toast('الرصيد مش كفاية: '+short.join('، '),'bad');return false}
+    const short=stockShort(need,date);if(short.length){toast('الرصيد مش كفاية: '+short.join('، '),'bad');return false}
     const n=(cur.hist||[]).length+1;
     if(newItemId!==cur.itemId){
       await addMovement(cur.itemId,cur.qty,'custodyEdit',cur.no,'تعديل عهدة: تغيير الصنف',null,{key:cur.no+'-E'+n+'-OLD',date});
