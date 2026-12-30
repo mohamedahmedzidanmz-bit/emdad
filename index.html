@@ -1934,7 +1934,11 @@ function grnEditForm(id){
     d.lines=lines.filter(l=>!l._rm);
     // items that were received but left off the voucher: appended, and each goes to QC as a new pending lot, exactly like
     // a fresh receipt - stock and the supplier bill only move once QC accepts it, so no stock/cost/bill logic is needed here
-    const added=readLines(fd);
+    // dedup: a resubmit (double click, or an add-row that stayed filled after an earlier save already added it) must not
+    // create a second inspection/receipt/bill line for an item already present on the voucher - GRN-2612-9D280093/علبة
+    // زيرو shipped as two separate inspections this way, doubling both the stock receipt and the bill amount
+    const existingIds=new Set(d.lines.map(x=>x.itemId));
+    const added=readLines(fd).filter(l=>{if(existingIds.has(l.itemId)){toast(itemName(l.itemId)+': الصنف ده متضاف خلاص في الإذن، مش هيتضاف تاني','bad');return false}existingIds.add(l.itemId);return true});
     for(const l of added){const ino=genNo('INS');d.lines.push(l);
       await put('inspections',ino,Object.assign({no:ino,poId:newPo,poNo:newPo?(byId('pos',newPo)||{}).no||'':'',grn:cur.no,supplierId:d.supplierId||cur.supplierId,itemId:l.itemId,qty:l.qty,price:l.price,lot:d.lot||cur.lot,expiry:cur.expiry||'',date:d.date,status:'pending',ts:Date.now()},l.discPct?{discPct:l.discPct}:{}),'صنف اتضاف لإذن الاستلام '+cur.no)}
     if(poChg||(newPo&&added.length)){
