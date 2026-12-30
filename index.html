@@ -3960,7 +3960,9 @@ function reportData(){
     poVal:sum(pos,poValue),grnVal:sum(grns,g=>sum(g.lines||[],l=>l.qty*l.price)),insQ:sum(ins,x=>x.qty),insA:sum(ins,x=>x.accepted),ncr:ins.filter(x=>x.ncr).length,
     issVal:sum(iss,s=>sum(s.lines||[],l=>l.qty*l.cost))+custVal,rrVal:sum(rr,x=>x.value),savTotal:sum(sav,x=>x.saving),
     shipOut:S.shipments.filter(s=>inR(s.shippedAt,R)).length,shipDel:S.shipments.filter(s=>inR(s.deliveredAt,R)).length,
-    invVal:sum(S.items,i=>i.onHand*i.cost),low:S.items.filter(isLow),pendAppr:S.pos.filter(p=>poStatus(p)==='pending'),
+    // "end of the selected period", not today - a report for 1-29 Dec run on the 30th must show the 29th's
+    // balance, same historical-snapshot idea the count screens already use (see balanceAsOf).
+    invVal:sum(S.items,i=>balanceAsOf(i.id,R[1])*i.cost),low:S.items.filter(isLow),pendAppr:S.pos.filter(p=>poStatus(p)==='pending'),
     overdue:S.pos.filter(p=>['sent','partial'].includes(poStatus(p))&&p.expected&&p.expected<today()),rejPend:pendingRej(),creditPend:S.rreturns.filter(x=>x.status!=='credited'&&x.status!=='cancelled')};
 }
 function renderReports(){
@@ -3980,7 +3982,7 @@ function renderReports(){
     <div class="kpi ${acc!=null&&acc<95?'warn':''}"><small>نسبة قبول الجودة</small><b>${acc==null?'—':num(acc,1)+'%'}</b><span>${D.ins.length} لوط · ${D.ncr} NCR</span></div>
     <div class="kpi"><small>تكلفة الصرف</small><b>${money(D.issVal)}</b><span>${D.iss.length} إذن صرف${D.custVal?` + عُهد ${money(D.custVal)}`:''}</span></div>
     <div class="kpi"><small>مرتجعات لموردين</small><b>${money(D.rrVal)}</b><span>${D.rr.length} إذن مرتجع</span></div>
-    <div class="kpi"><small>قيمة المخزون الحالية</small><b>${money(D.invVal)}</b><span>${D.low.length} صنف محتاج توريد</span></div>
+    <div class="kpi"><small>قيمة المخزون في نهاية الفترة</small><b>${money(D.invVal)}</b><span>${D.low.length} صنف محتاج توريد (دلوقتي)</span></div>
     <div class="kpi"><small>الشحن</small><b>${D.shipOut}</b><span>شحنة خرجت · ${D.shipDel} اتسلمت</span></div>
   </div>
   <section class="panel"><h2>محتاج قرار من الإدارة <small>دلوقتي، مش مرتبط بالفترة</small></h2>${dec.length?`<ul class="alist">${dec.map(x=>`<li><i class="sev ${x[0]}"></i><div class="tx"><b>${esc(x[1])}</b><span>${esc(x[2])}</span></div>${canSee(x[4])?`<button class="btn sm" data-a="${x[3]}" data-v="${x[4]}">افتح</button>`:''}</li>`).join('')}</ul>`:'<div class="empty"><b>مفيش حاجة مستنية قرار</b>مفيش اعتمادات معلقة ولا تأخيرات.</div>'}</section>
@@ -4000,7 +4002,7 @@ function reportText(){
     `الاستلام: ${D.grns.length} إذن بقيمة ${money(D.grnVal)} · قبول الجودة ${acc} · ${D.ncr} NCR`,
     `الصرف: ${money(D.issVal)}${top?` · أعلى جهة: ${top[0]} (${money(top[1])})`:''}`,
     `مرتجعات لموردين: ${money(D.rrVal)} · مستحق إشعارات خصم: ${money(sum(D.creditPend,x=>x.value))}`,
-    `المخزون: ${money(D.invVal)} · ${D.low.length} صنف وصل حد الطلب`,
+    `المخزون في نهاية الفترة: ${money(D.invVal)} · ${D.low.length} صنف وصل حد الطلب (دلوقتي)`,
     `الشحن: ${D.shipOut} شحنة خرجت · ${D.shipDel} اتسلمت`,'',
     `محتاج قرار: ${D.pendAppr.length} أمر بانتظار الاعتماد · ${D.overdue.length} أمر متأخر · ${D.rejPend.length} لوط مرفوض لسه مارجعش`].join('\n');
 }
@@ -4112,8 +4114,10 @@ function buildWorkbook(X,D){
   r=1;const rRows=[];D.rr.forEach(x=>(x.lines||[]).forEach(l=>{r++;rRows.push(['مرتجع لمورد',x.no,x.date,supName(x.supplierId),itemName(l.itemId),whOfItem(l.itemId),n(l.qty),n(l.price),f(`G${r}*H${r}`,N,l.qty*l.price),(l.src==='rejected'?'مرفوض في الفحص':'من المخزون')+(x.creditNo?' · إشعار '+x.creditNo:'')])}));
   D.ir.forEach(x=>(x.lines||[]).forEach(l=>{r++;rRows.push(['مرتجع صرف',x.no,x.date,x.dept||'',itemName(l.itemId),whOfItem(l.itemId),n(l.qty),n(l.cost),f(`G${r}*H${r}`,N,l.qty*l.cost),x.condition==='good'?'سليم: رجع المخزون':'تالف'])}));
   const nR=sheet('المرتجعات',['النوع','الرقم','التاريخ','الطرف','الصنف','المخزن','الكمية','قيمة الوحدة','القيمة','ملاحظة'],rRows,[14,16,11,24,30,18,10,12,14,28]);
-  r=1;const sRows=[...S.items].sort((a,b)=>(a.sku||'').localeCompare(b.sku||'')).map(i=>{r++;return[xlsxCode(i.sku),i.name,whLabel(i.location),ITEM_T[i.type]||'',i.unit||'',n(i.onHand),n(i.cost),f(`F${r}*G${r}`,N,(+i.onHand||0)*(+i.cost||0)),n(i.reorder),n(i.safety),{t:'s',v:(+i.onHand||0)<=0?'نفد':(+i.onHand||0)<=(+i.safety||0)?'تحت مخزون الأمان':(+i.onHand||0)<=(+i.reorder||0)?'وصل حد الطلب':'كافي',f:`IF(F${r}<=0,"نفد",IF(F${r}<=J${r},"تحت مخزون الأمان",IF(F${r}<=I${r},"وصل حد الطلب","كافي")))`},+i.price?n(i.price):'']});
-  const nS=sheet('المخزون',['الكود','الصنف','المخزن','النوع','الوحدة','الرصيد','تكلفة الوحدة','القيمة','حد إعادة الطلب','مخزون الأمان','الحالة','سعر البيع للفروع'],sRows,[12,32,18,12,8,12,12,14,14,12,18,14]);
+  // balance as of the report's own end date, not today's live onHand - otherwise a report run after
+  // the period (e.g. pulled on the 30th for 1-29 Dec) silently shows the 30th's balance instead of the 29th's.
+  r=1;const sRows=[...S.items].sort((a,b)=>(a.sku||'').localeCompare(b.sku||'')).map(i=>{r++;const bal=balanceAsOf(i.id,D.R[1]);return[xlsxCode(i.sku),i.name,whLabel(i.location),ITEM_T[i.type]||'',i.unit||'',n(bal),n(i.cost),f(`F${r}*G${r}`,N,bal*(+i.cost||0)),n(i.reorder),n(i.safety),{t:'s',v:bal<=0?'نفد':bal<=(+i.safety||0)?'تحت مخزون الأمان':bal<=(+i.reorder||0)?'وصل حد الطلب':'كافي',f:`IF(F${r}<=0,"نفد",IF(F${r}<=J${r},"تحت مخزون الأمان",IF(F${r}<=I${r},"وصل حد الطلب","كافي")))`},+i.price?n(i.price):'']});
+  const nS=sheet('المخزون',['الكود','الصنف','المخزن','النوع','الوحدة',`الرصيد (آخر الفترة ${D.R[1]})`,'تكلفة الوحدة','القيمة','حد إعادة الطلب','مخزون الأمان','الحالة','سعر البيع للفروع'],sRows,[12,32,18,12,8,16,12,14,14,12,18,14]);
   sheet('الموردين',['المورد','حجم التعامل','لوطات مفحوصة','نسبة القبول','الالتزام بالمواعيد','مرتجعات'],D.sup.map(x=>[x.s.name,n(x.spend),n(x.lots,'0'),x.quality==null?'':n(x.quality/100,P),x.onTime==null?'':n(x.onTime/100,P),n(x.ret)]),[28,16,14,14,16,14]);
   const lastMove={};S.movements.forEach(m=>{if((m.ts||0)>(lastMove[m.itemId]||0))lastMove[m.itemId]=m.ts});
   r=1;const stRows=[...S.items].filter(i=>(+i.onHand||0)>0).map(i=>{const lt=lastMove[i.id]||+i.createdAt||0,days=lt?Math.floor((Date.now()-lt)/86400000):'';return{i,lt,days}}).sort((a,b)=>(b.days===''?-1:b.days)-(a.days===''?-1:a.days)).map(({i,lt,days})=>{r++;return[xlsxCode(i.sku),i.name,whLabel(i.location),ITEM_T[i.type]||'',n(i.onHand),n(i.cost),f(`E${r}*F${r}`,N,(+i.onHand||0)*(+i.cost||0)),lt?fmtTs(lt).slice(0,10):'مفيش حركة مسجلة',{t:'n',v:days===''?0:days,z:'0'},{t:'s',v:(days===''||days>=90)?'راكد':'نشط',f:`IF(OR(I${r}="",I${r}>=90),"راكد","نشط")`}]});
@@ -4134,7 +4138,7 @@ function buildWorkbook(X,D){
     ['تسليم الفروع بسعر البيع',sum_('الصرف','P',nI,brSale)],['هامش تسليم الفروع',sum_('الصرف','Q',nI,brSale-brCost)],
     ['مرتجعات لموردين',f(`SUMIF(${q('المرتجعات')}!A2:A${last(nR)},"مرتجع لمورد",${q('المرتجعات')}!I2:I${last(nR)})`,N,linesVal(D.rr,'price'))],
     ['مرتجعات صرف',f(`SUMIF(${q('المرتجعات')}!A2:A${last(nR)},"مرتجع صرف",${q('المرتجعات')}!I2:I${last(nR)})`,N,linesVal(D.ir,'cost'))],
-    ['قيمة المخزون الحالية',sum_('المخزون','H',nS,D.invVal)],
+    ['قيمة المخزون في نهاية الفترة',sum_('المخزون','H',nS,D.invVal)],
     ['أصناف محتاجة توريد',f(`COUNTIF(${q('المخزون')}!K2:K${last(nS)},"<>كافي")-COUNTBLANK(${q('المخزون')}!K2:K${last(nS)})`,'0',D.low.length)],
     ['أوامر بانتظار الاعتماد',n(D.pendAppr.length,'0')],['أوامر متأخرة',n(D.overdue.length,'0')]];
   const ws=X.utils.aoa_to_sheet(summary);ws['!cols']=[{wch:28},{wch:20}];X.utils.book_append_sheet(wb,ws,'ملخص');
