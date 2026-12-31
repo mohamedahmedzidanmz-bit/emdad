@@ -3626,13 +3626,17 @@ function openCount(id){
     const sysDisp=x.actual!=null?(+x.sys||0):balanceAsOf(x.itemId,c.date||today());
     const diff=x.actual!=null?Math.round(((+x.actual)-sysDisp)*1000)/1000:null;
     const diffCol=diff==null||diff===0?'':diff>0?'var(--ok)':'var(--bad)';
+    // a line counted later than the count's own header date (recount via Excel, or typed in days after) carries its
+    // own effective date (x.date) and رصيد النظام is as of THAT day, not the header's - flag it so it isn't read as
+    // "the whole جرد is as of c.date" when some lines really aren't (the confusion the user keeps hitting).
+    const sysDate=x.date&&x.date!==c.date?` <span class="sub" style="font-weight:normal">(بتاريخ ${x.date})</span>`:'';
     const actualCell=`<td class="num">${open?`<input type="text" inputmode="decimal" data-calc="1" data-cnt-actual="${idx}" value="${x.actual??''}" style="width:90px;text-align:end" aria-label="الكمية الفعلية"> ${esc(it?it.unit||'':'')}`:(x.actual!=null?num(x.actual,2)+' '+esc(it?it.unit||'':''):'—')}</td>`;
     const rowText=esc(((it?it.name:'')+' '+(it?it.sku||'':'')).toLowerCase());
     const nameCell=`<td><b>${esc(it?it.name:'—')}</b><span class="sub code">${esc(it?it.sku||'':'')}</span></td>`;
     const hasNote=!!String(x.note||'').trim();
     const noteCell=`<td>${open?`<input type="text" data-cnt-note="${idx}" value="${esc(x.note||'')}" placeholder="محتاج إعادة عد؟" style="width:140px">`:(hasNote?esc(x.note):'—')}</td>`;
     if(blind){rows.push(`<tr data-cnt-row-text="${rowText}" data-cnt-has-note="${hasNote?1:0}">${nameCell}${actualCell}${noteCell}</tr>`);return}
-    rows.push(`<tr data-cnt-row-text="${rowText}" data-cnt-has-note="${hasNote?1:0}">${nameCell}<td class="num">${num(sysDisp,2)} ${esc(it?it.unit||'':'')}</td>${actualCell}<td class="num" style="color:${diffCol}">${diff==null?'—':(diff>0?'+':'')+num(diff,2)}</td>${noteCell}</tr>`)
+    rows.push(`<tr data-cnt-row-text="${rowText}" data-cnt-has-note="${hasNote?1:0}">${nameCell}<td class="num">${num(sysDisp,2)} ${esc(it?it.unit||'':'')}${sysDate}</td>${actualCell}<td class="num" style="color:${diffCol}">${diff==null?'—':(diff>0?'+':'')+num(diff,2)}</td>${noteCell}</tr>`)
   });
   const needsRecount=L.filter(x=>String(x.note||'').trim()).length;
   const counted=L.filter(x=>x.actual!=null).length,diffN=L.filter(x=>x.actual!=null&&Math.round(((+x.actual)-(+x.sys||0))*1000)!==0).length;
@@ -3699,10 +3703,10 @@ async function importCountFile(id,file){
     if(!sku||actRaw===''||actRaw==null)return;
     const act=toNum(actRaw);if(isNaN(act))return;
     const line=lines.find(x=>{const it=byId('items',x.itemId);return it&&String(it.sku||'').trim()===sku});
-    // dates this line to today (the actual counting/recount day), not the count's own header date - an uploaded
-    // sheet, especially the "محتاج إعادة عد" one, is very often counted days after the rest of the جرد, and رصيد
-    // النظام has to match whichever day THIS item was really counted on, not the day the whole count was opened.
-    if(line){line.actual=act;line.date=today();line.sys=balanceAsOf(line.itemId,line.date);matched++}else skipped++;
+    // dates this line to the count's own header date, never today - رصيد النظام inside a جرد has to match the day
+    // the جرد itself represents, full stop, however late the actual typing-in or re-import happens (previously this
+    // dated to today(), which silently pulled today's live balance into an old جرد and made its numbers meaningless).
+    if(line){line.actual=act;line.date=c.date||today();line.sys=balanceAsOf(line.itemId,line.date);matched++}else skipped++;
   });
   if(!matched){toast('مفيش ولا صف اتطابق مع أصناف الجرد ده. استخدم نفس الملف اللي نزّلته من «تصدير للعد»','bad');return}
   await patch('counts',id,{lines});
