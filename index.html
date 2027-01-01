@@ -4542,7 +4542,25 @@ async function boot(){
   try{const u=await c.use('user');if(u){userNS=u;const[id,own,ed,w]=await Promise.all([u.id(),u.isOwner(),u.canEdit(),u.can('data.write')]);me={id,owner:own,editor:ed};if(w===false)canWrite=false}}catch(e){}
   c.use('downloads').then(d=>{downloadsNS=d}).catch(()=>{});
   loadTeam().then(()=>schedule());
-  COLS.forEach(col=>{db.collection(col).onSnapshot(snap=>{S[col]=snap.docs.map(d=>Object.assign({id:d.id},d.data()));loaded.add(col);schedule()},err=>{loaded.add(col);schedule();toast('الاتصال بالبيانات وقف. اعمل ريفريش للصفحة.','bad')})});
+  // a factory-floor wifi hiccup on the FIRST load of a collection used to mark it "loaded" anyway (see the
+  // old single onSnapshot call below), so one bad request for e.g. "roles" made the app think the person
+  // genuinely had no role assigned - "من غير صلاحية لسه" - when really their permission just hadn't arrived
+  // yet. Retry a few times with backoff before giving up for real, so a real "no role yet" only shows once
+  // the load has actually failed for good, not on the first dropped packet. (seen recurring live, 2027-01-01)
+  COLS.forEach(col=>{
+    let tries=0,firstOk=false;
+    const attempt=()=>db.collection(col).onSnapshot(snap=>{
+      S[col]=snap.docs.map(d=>Object.assign({id:d.id},d.data()));
+      if(!firstOk){firstOk=true;loaded.add(col)}
+      schedule();
+    },err=>{
+      if(firstOk){schedule();return} // already loaded once live; a later drop doesn't undo that
+      tries++;
+      if(tries<5){setTimeout(attempt,Math.min(1000*2**tries,10000));return}
+      loaded.add(col);schedule();toast('الاتصال بالبيانات وقف. اعمل ريفريش للصفحة.','bad')
+    });
+    attempt();
+  });
   render();
   idleTick();
 }
